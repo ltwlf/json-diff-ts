@@ -49,6 +49,21 @@ export function leafProperty(op: IAtomOperation): string | null {
 // ─── Atom Helpers ─────────────────────────────────────────────────────────
 
 /**
+ * Returns unique affected paths in first-seen order, with each destination
+ * followed by the source of a move or copy. Paths are returned as provided.
+ */
+export function affectedPaths(atom: IJsonAtom): string[] {
+  const paths = new Set<string>();
+  for (const op of atom.operations) {
+    paths.add(op.path);
+    if ((op.op === 'move' || op.op === 'copy') && typeof op.from === 'string') {
+      paths.add(op.from);
+    }
+  }
+  return [...paths];
+}
+
+/**
  * Returns a copy of the atom with only spec-defined keys in the envelope
  * and each operation. Strips all extension properties.
  */

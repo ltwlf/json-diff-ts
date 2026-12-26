@@ -7,7 +7,7 @@ from test_minor_merge import PR, HEAD
 
 NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
 STALE_PR = PR | dict(locked=False, assignees=[], labels=[], requested_reviewers=[],
-                     requested_teams=[], comments=0, mergeable_state="behind")
+                     requested_teams=[], review_comments=0, comments=0, mergeable_state="behind")
 
 
 def request(text, hours=2):
@@ -33,7 +33,7 @@ class Refresh(unittest.TestCase):
     def test_stale_signed_only_and_preview(self, api, clear, post):
         from test_minor_merge import COMMIT
         for token in (None, "fixture"):
-            api.side_effect = [[PR], STALE_PR, COMMIT, [], STALE_PR, STALE_PR, COMMIT]
+            api.side_effect = [[PR], STALE_PR, COMMIT, [], STALE_PR, [], STALE_PR, COMMIT]
             refresh(token)
             self.assertEqual(post.call_count, int(bool(token)))
         post.assert_called_once_with(41, refresh_command([], HEAD, NOW), "fixture")
@@ -45,11 +45,15 @@ class Refresh(unittest.TestCase):
     def test_race_and_waits(self, api, decide, clear, post):
         for changed in (
             dict(locked=True), dict(assignees=[1]), dict(labels=[{"name":"blocked"}]),
-            dict(requested_reviewers=[1]), dict(requested_teams=[1]), dict(comments=1),
+            dict(review_comments=1), dict(requested_reviewers=[1]), dict(requested_teams=[1]), dict(comments=1),
             dict(mergeable=None), {},
         ):
-            api.side_effect = [[PR], [], STALE_PR | changed]
+            api.side_effect = [[PR], [], STALE_PR | changed, []]
             decide.side_effect = [STALE, "changed PR or extra commits"]
+            refresh("fixture")
+        for state in ("APPROVED", "COMMENTED", "CHANGES_REQUESTED"):
+            decide.side_effect = [STALE, STALE]
+            api.side_effect = [[PR], [], STALE_PR, [{"state": state}]]
             refresh("fixture")
         decide.side_effect = [STALE, STALE]
         api.side_effect = [[PR], [{}] * 100]

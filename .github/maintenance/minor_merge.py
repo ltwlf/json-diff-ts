@@ -234,12 +234,14 @@ def refresh(token=None):
         # commit, a review request or a maintainer pause. Never push to a PR.
         pr = api(f"pulls/{number}")
         if (not pr["mergeable"] or pr["locked"] or pr["assignees"]
-                or pr["requested_reviewers"] or pr["requested_teams"]
+                or pr["requested_reviewers"] or pr["requested_teams"] or pr["review_comments"]
                 or pr["comments"] != len(comments)
                 or any(label["name"].lower() in {"blocked", "no-ai", "human-only", "do-not-merge"}
                        for label in pr["labels"])):
             continue
-        if decision(number, head) != STALE:
+        # Refresh is stricter than merging. Even a submitted approval or a
+        # resolved review is evidence that a human may be working on this PR.
+        if api(f"pulls/{number}/reviews?per_page=1") or decision(number, head) != STALE:
             continue
         print(f"#{number} {head[:10]}: {command.splitlines()[0]}")
         if token:

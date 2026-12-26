@@ -20,8 +20,8 @@ Run locally with Python 3.11+ and an authenticated GitHub CLI from the repositor
 
 ```sh
 python3 -B -m unittest discover -s .github/maintenance
-GITHUB_REPOSITORY=$(gh repo view --json nameWithOwner -q .nameWithOwner) \
-  python3 -I .github/maintenance/report.py report "$(mktemp)"
+export GITHUB_REPOSITORY=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+python3 -I .github/maintenance/report.py collect | python3 -I .github/maintenance/report.py report
 ```
 
 For a failure, verify the current SHA, inspect the first failed step and try the

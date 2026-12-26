@@ -34,8 +34,9 @@ class ReportTests(unittest.TestCase):
             self.assertIsNone(inspect(proposal() | change, "master"))
 
     def test_unstable_head(self):
+        changed = proposal() | {"headRefOid": "b" * 40}
         with self.assertRaises(ValueError):
-            inspect(proposal() | {"headRefOid": "b" * 40}, "master")
+            inspect(changed, "master")
 
     def test_unknown_checks_and_empty_queue(self):
         self.assertEqual(inspect(proposal(state=None), "master")["checks"], "UNKNOWN")
@@ -85,6 +86,7 @@ class ReportTests(unittest.TestCase):
     def test_no_retry(self, client):
         call = client.return_value.open
         call.return_value = io.BytesIO(b'{"status":"incomplete"}')
+        rows = [inspect(proposal(), "master")]
         with self.assertRaises(ValueError):
-            advise([inspect(proposal(), "master")], "test-key")
+            advise(rows, "test-key")
         call.assert_called_once()

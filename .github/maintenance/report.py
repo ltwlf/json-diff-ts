@@ -6,7 +6,6 @@ import re
 import subprocess
 import sys
 import urllib.request
-from pathlib import Path
 
 QUERY = """
 query($owner: String!, $name: String!, $endCursor: String) {
@@ -149,17 +148,15 @@ def advise(rows, key):
 
 
 if __name__ == "__main__":
-    facts = Path(sys.argv[2])
-    if sys.argv[1] == "report":
-        repository = os.environ["GITHUB_REPOSITORY"]
-        records = collect(repository)
-        print(render(repository, records))
-        facts.write_text(json.dumps(records))
+    if sys.argv[1] == "collect":
+        json.dump(collect(os.environ["GITHUB_REPOSITORY"]), sys.stdout)
+    elif sys.argv[1] == "report":
+        print(render(os.environ["GITHUB_REPOSITORY"], json.load(sys.stdin)))
     elif sys.argv[1] == "advice":
-        answer = advise(json.loads(facts.read_text()), os.environ.get("MAINTENANCE_OPENAI_KEY"))
+        answer = advise(json.load(sys.stdin), os.environ.get("MAINTENANCE_OPENAI_KEY"))
         if answer:
             print("\n### AI hypothesis for maintainer review\n\n    " + answer)
         else:
             print("\nNo API call. No failed checks or no maintenance key configured.")
     else:
-        raise SystemExit("Expected report or advice")
+        raise SystemExit("Expected collect, report or advice")

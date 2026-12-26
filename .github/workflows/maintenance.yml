@@ -48,10 +48,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -I .github/maintenance/report.py report "$RUNNER_TEMP/triage.json" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I .github/maintenance/report.py collect > "$RUNNER_TEMP/triage.json"
+          python3 -I .github/maintenance/report.py report < "$RUNNER_TEMP/triage.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Suggest one diagnostic for failed updates
         if: vars.MAINTENANCE_AI == 'true'
         env:
           MAINTENANCE_OPENAI_KEY: ${{ secrets.MAINTENANCE_OPENAI_KEY }}
         run: |
-          python3 -I .github/maintenance/report.py advice "$RUNNER_TEMP/triage.json" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I .github/maintenance/report.py advice < "$RUNNER_TEMP/triage.json" >> "$GITHUB_STEP_SUMMARY"

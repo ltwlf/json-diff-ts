@@ -304,7 +304,13 @@ def request_review(n, head):
         max(len(comments), len(reviews)) >= 100
         or draft.verdict(comments, head)
         or any(
-            r["user"]["id"] == draft.CODEX and r["commit_id"] == head for r in reviews
+            r["user"]["id"] == draft.CODEX
+            and r["commit_id"] == head
+            and r["state"] == "COMMENTED"
+            and re.search(
+                r"^#{1,6}[ \t]+(?:💡[ \t]+)?Codex Review[ \t]*\r?$", r["body"] or "", re.M
+            )
+            for r in reviews
         )
         or any(
             c["body"].strip().startswith("@codex review")

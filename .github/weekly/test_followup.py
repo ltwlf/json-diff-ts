@@ -255,3 +255,39 @@ class FollowUp(unittest.TestCase):
             follow.edits(files, changes, "python")
         changes[1]["new"] = changes[1]["new"].replace("existing", "fresh")
         self.assertIn("tests/test_a.py", follow.edits(files, changes, "python"))
+
+    @patch("draft.report")
+    @patch("draft.profile", return_value=CFG)
+    @patch("draft.api")
+    def test_only_submitted_code_review_suppresses_request(self, api, profile, report):
+        review = dict(
+            id=5,
+            user=dict(id=follow.draft.CODEX),
+            commit_id=HEAD,
+            state="COMMENTED",
+            body="### 💡 Codex Review",
+        )
+        date = "2026-01-01T10:00:00Z"
+        commit = dict(commit=dict(committer=dict(date=date)))
+        for change, requested in [
+            ({}, False),
+            (dict(body="### Codex Review"), False),
+            (dict(body="### Codex Security Review"), True),
+            (dict(body="### Codex Review Summary"), True),
+            (dict(state="DISMISSED"), True),
+            (dict(commit_id="b" * 40), True),
+            (dict(user=dict(id=3)), True),
+        ]:
+            with self.subTest(change=change):
+                api.reset_mock()
+                api.side_effect = [[], [review | change], commit, PR, {}]
+                follow.request_review(43, HEAD)
+                if requested:
+                    api.assert_called_with("issues/43/comments", message="@codex review")
+                else:
+                    self.assertEqual(api.call_count, 3)
+        api.reset_mock()
+        note = dict(user=dict(id=3), body="@codex review", created_at=date)
+        api.side_effect = [[note], [], commit]
+        follow.request_review(43, HEAD)
+        self.assertEqual(api.call_count, 3)

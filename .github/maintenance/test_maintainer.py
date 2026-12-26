@@ -162,6 +162,19 @@ class MaintainerTests(unittest.TestCase):
         plan = ITEM | {"action": "repair", "change": {}, "path": "src/module.py"}
         self.assertEqual(m.validate(plan)["action"], "hold")
 
+    @patch("maintainer.PY", True)
+    def test_typed_delta_arguments(self):
+        delta = {"format": "json-atom", "version": 1, "operations": []}
+        for fn, args, index in (
+            ("to_json_patch", [delta, {}], 0),
+            ("apply_delta", [{}, delta], 1),
+            ("invert_delta", [delta], 0),
+            ("revert_delta", [{}, delta], 1),
+        ):
+            _, source = m.regression(CHANGE | {"function": fn, "args": json.dumps(args)}, 22)
+            self.assertIn(f"args[{index}] = Delta(args[{index}])", source)
+        self.assertEqual(m.regression(CHANGE | {"function": "apply_delta", "args": "[{}]"}, 22), (None, None))
+
     def test_roundtrip(self):
         with patch.dict(os.environ, {"PLAN": m.encode(CHANGE)}):
             self.assertEqual(m.unpack(), CHANGE)

@@ -125,10 +125,19 @@ def isolate(name, old, new, py):
         import tomllib
 
         source = Path("pyproject.toml").read_text()
-        spec = f"{name}>={old}"
-        if old.endswith(".0") and spec not in tomllib.loads(source)["dependency-groups"]["dev"]:
-            spec = f"{name}>={old[:-2]}"
-        if spec not in tomllib.loads(source)["dependency-groups"]["dev"] or source.count(f'"{spec}"') != 1:
+        dev = tomllib.loads(source)["dependency-groups"]["dev"]
+        matches = [
+            spec
+            for spec in dev
+            if isinstance(spec, str)
+            and spec.startswith(f"{name}>=")
+            and re.fullmatch(r"\d{1,6}\.\d{1,6}(?:\.\d{1,6})?", spec.split(">=")[1], re.ASCII)
+            and versions(spec.split(">=")[1]) == versions(old)
+        ]
+        if len(matches) != 1:
+            return {}
+        spec = matches[0]
+        if source.count(f'"{spec}"') != 1:
             return {}
         return {"pyproject.toml": source.replace(f'"{spec}"', f'"{name}>={new}"')}
     package = json.loads(Path("package.json").read_text())

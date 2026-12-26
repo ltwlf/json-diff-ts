@@ -347,10 +347,17 @@ def regression(change, n):
     if len(data) > 2200 or SENSITIVE.search(data):
         return None, None
     if PY:
+        index = {"to_json_patch": 0, "apply_delta": 1, "revert_delta": 1, "invert_delta": 0}.get(fn)
+        restore = imports = ""
+        if index is not None:
+            if len(args) <= index or not isinstance(args[index], dict):
+                return None, None
+            imports = "Delta, "
+            restore = f"    args[{index}] = Delta(args[{index}])\n"
         return f"tests/test_issue_{n}.py", (
-            f"import json\n\nfrom json_atom import {fn}\nfrom json_atom._utils import json_equal\n\n\n"
+            f"import json\n\nfrom json_atom import {imports}{fn}\nfrom json_atom._utils import json_equal\n\n\n"
             f"def test_issue_{n}():\n    args, expected = json.loads({data!r})\n"
-            f"    assert json_equal(json.loads(json.dumps({fn}(*args))), expected)\n"
+            f"{restore}    assert json_equal(json.loads(json.dumps({fn}(*args))), expected)\n"
         )
     return f"tests/issue-{n}.test.ts", (
         f"import {{ {fn} }} from '../src/index.js';\n\n"

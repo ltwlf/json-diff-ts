@@ -29,17 +29,23 @@ smallest isolated change on a separate branch. Keep major migrations separate.
 Use the project's existing CI commands and preserve the zero-runtime-dependency
 contract. Check for an existing fix before opening a draft.
 
-## Minor auto-merge
+## npm minor and patch auto-merge
 
 A scheduled run rechecks open proposals every two hours from trusted master.
 A manual run previews decisions. Set the repository variable
 `DEPENDABOT_MINOR_AUTOMERGE=off` to suspend writes.
 
 Only a single verified bot commit directly on current master can qualify. Every
-entry must document a minor version increase. Unknown formats, mixed updates,
+entry must document a stable minor or patch increase matching the signed text.
+Only existing root npm manifests and locks may change. Workflow updates, unknown formats,
 outdated bases, review threads and failed or pending checks stay open. The
 workflow reads metadata only and rechecks the exact head before one conditional
-squash merge. Keep strict branch protection and required checks enabled.
+squash merge. Dependabot checks npm daily with automatic rebasing and a seven-day
+cooldown on new updates. This is not a guarantee of a fresh base. If a PR
+remains behind after a check (especially after 30 days), the Actions warning
+points a maintainer to the PR to comment `@dependabot rebase`. Only a new
+signed commit with passing CI can qualify. No user token is stored.
+Keep strict branch protection and required checks enabled.
 
 ## Hosted maintainer
 

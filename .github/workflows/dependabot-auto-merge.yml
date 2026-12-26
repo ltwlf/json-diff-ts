@@ -1,4 +1,4 @@
-name: Dependabot minor auto-merge
+name: Dependabot npm minor and patch auto-merge
 
 on:
   # No contributor-triggered event runs this write-capable job.

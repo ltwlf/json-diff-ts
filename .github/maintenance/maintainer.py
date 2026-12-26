@@ -83,19 +83,25 @@ def model(data, task, fields):
     )
 
 
+def reserved(item):
+    return bool(
+        item["locked"]
+        or item["assignees"]
+        or any(
+            label["name"].lower()
+            in {"security", "spam", "invalid", "duplicate", "wontfix", "no-ai", "human-only"}
+            for label in item["labels"]
+        )
+    )
+
+
 def issue_data(issue):
     if (
         issue.get("pull_request")
         or issue["state"] != "open"
-        or issue["locked"]
-        or issue["assignees"]
+        or reserved(issue)
         or issue["user"]["type"] != "User"
         or issue["comments"] > 15
-        or any(
-            label["name"].lower()
-            in {"security", "spam", "invalid", "duplicate", "wontfix", "no-ai", "human-only"}
-            for label in issue["labels"]
-        )
     ):
         return None
     n = issue["number"]
@@ -121,6 +127,7 @@ def followup(pr, seen):
         not match
         or not pr["draft"]
         or pr["user"]["id"] != BOT
+        or reserved(pr)
         or pr["base"]["ref"] != BRANCH
         or (pr["head"]["repo"] or {}).get("full_name") != REPO
     ):
@@ -205,12 +212,21 @@ def queue():
     return next_issue(seen, linked) or failed_group(seen, linked)
 
 
+def repair_exists(n):
+    branch = f"maintenance/repair-{n}"
+    if api(f"pulls?state=all&head=ltwlf:{branch}"):
+        return True
+    # A previous run may have created the branch but failed to open the PR.
+    refs = api(f"git/matching-refs/heads/{branch}")
+    return any(ref["ref"] == f"refs/heads/{branch}" for ref in refs)
+
+
 def next_issue(seen, linked):
     for issue in api("issues?state=open&sort=updated&direction=desc&per_page=100"):
         n = issue["number"]
         stamp = fingerprint(n, issue["updated_at"])
         if stamp not in seen and not linked(n) and (data := issue_data(issue)):
-            if api(f"pulls?state=all&head=ltwlf:maintenance/repair-{n}"):
+            if repair_exists(n):
                 continue
             return {"number": n, "rev": issue["updated_at"], "kind": "issue", "history": data}
     return None
@@ -222,11 +238,13 @@ def failed_group(seen, linked):
         n, sha = row["number"], row["sha"]
         if row["checks"] not in ("FAILURE", "ERROR") or fingerprint(n, sha) in seen or linked(n):
             continue
-        if api(f"pulls?state=all&head=ltwlf:maintenance/repair-{n}"):
+        if repair_exists(n):
             continue
         pr = api(f"pulls/{n}")
         if (
             pr["draft"]
+            or pr["state"] != "open"
+            or reserved(pr)
             or pr["commits"] != 1
             or pr["head"]["sha"] != sha
             or not pr["head"]["ref"].startswith("dependabot/" + ("uv/" if PY else "npm_and_yarn/"))

@@ -151,6 +151,37 @@ class MaintainerTests(unittest.TestCase):
         self.assertEqual(api.call_args.args[1]["head"], "maintenance/repair-22")
 
     @patch("maintainer.api")
+    def test_existing_ref_does_not_starve_queue(self, api):
+        api.side_effect = [
+            [ISSUE, ISSUE | {"number": 23}],
+            [],
+            [{"ref": "refs/heads/maintenance/repair-22"}],
+            [],
+            [],
+        ]
+        selected = m.next_issue(set(), lambda n: False)
+        self.assertEqual(selected["number"], 23)
+
+    @patch("maintainer.api")
+    def test_opt_out_on_draft(self, api):
+        draft = ISSUE | {
+            "draft": True,
+            "user": {"id": m.BOT},
+            "base": {"ref": m.BRANCH},
+            "head": {"repo": {"full_name": m.REPO}, "sha": "a" * 40, "ref": "maintenance/repair-22"},
+            "title": "Propose a tested repair for #22",
+        }
+        for change in ({"locked": True}, {"assignees": [1]}, {"labels": [{"name": "human-only"}]}):
+            self.assertIsNone(m.followup(draft | change, set()))
+        api.assert_not_called()
+
+    @patch("report.collect", return_value=[{"number": 22, "sha": "a" * 40, "checks": "FAILURE"}])
+    @patch("maintainer.api")
+    def test_opt_out_on_dependency(self, api, _rows):
+        api.side_effect = [[], [], ISSUE | {"draft": False, "labels": [{"name": "no-ai"}]}]
+        self.assertIsNone(m.failed_group(set(), lambda n: False))
+
+    @patch("maintainer.api")
     def test_no_human_branch_writes(self, api):
         pr = {"head": {"ref": "maintenance/repair-22"}, "draft": True, "user": {"id": 123}}
         self.assertIsNone(m.followup(pr, set()))

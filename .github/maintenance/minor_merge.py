@@ -144,7 +144,9 @@ def decision(number, head):
 
 
 def reconcile(apply=False):
-    for pr in api("pulls?state=open&base=master&per_page=100"):
+    # Default ordering is newest first. Each merge invalidates every other base.
+    pulls = api("pulls?state=open&base=master&sort=created&direction=asc&per_page=100")
+    for pr in sorted(pulls, key=lambda item: item["number"]):
         if not candidate(pr):
             continue
         number, head = pr["number"], pr["head"]["sha"]

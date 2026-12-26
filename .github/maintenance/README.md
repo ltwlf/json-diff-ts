@@ -31,7 +31,12 @@ contract. Check for an existing fix before opening a draft.
 
 ## npm minor and patch auto-merge
 
-A scheduled run rechecks open proposals every two hours from trusted master.
+Successful CI and CodeQL runs for same-repository Dependabot npm PRs wake
+the policy on trusted master. A separate read-only job verifies the run through
+the Actions API. After a short delay for status propagation the merge job
+rechecks open PRs from scratch, oldest eligible first. It never uses artifacts,
+caches or code from the triggering run. The two-hour schedule remains a fallback
+for late checks and missed events.
 A manual run previews decisions. Set the repository variable
 `DEPENDABOT_MINOR_AUTOMERGE=off` to suspend writes.
 

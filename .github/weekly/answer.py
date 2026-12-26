@@ -4,7 +4,6 @@ import json
 import os
 import re
 import sys
-import subprocess
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,18 +61,6 @@ if __name__ == "__main__":
     )
     if result:
         path, message = result
-        subprocess.run(
-            [
-                "gh",
-                "api",
-                "repos/" + config["repo"] + "/" + path,
-                "--input",
-                "-",
-                "--silent",
-            ],
-            input=json.dumps({"body": message}),
-            text=True,
-            check=True,
-        )
+        choose.api(path, message=message)
     else:
         print("No matching unanswered question or invalid answer. Skipped.")

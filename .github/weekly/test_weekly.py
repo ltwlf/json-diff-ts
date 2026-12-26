@@ -153,3 +153,29 @@ class Selection(unittest.TestCase):
                         + "\n",
                         out.read_text(),
                     )
+
+    @patch.dict(os.environ, GITHUB_REPOSITORY=REPO, GH_TOKEN="test")
+    @patch("choose.HTTPSConnection")
+    def test_api_routes(self, client):
+        for path in ("../other", "//other", "issues/1\n", "issues/1 with spaces"):
+            with self.assertRaises(ValueError):
+                choose.api(path)
+        with self.assertRaises(ValueError):
+            choose.api("issues/1", message="no")
+        client.assert_not_called()
+        response = client.return_value.getresponse.return_value
+        response.read.return_value = b"{}"
+        for path, body, status in (
+            ("issues/1", None, 200),
+            ("issues/1/comments", "ok", 201),
+        ):
+            response.status = status
+            self.assertEqual(choose.api(path, message=body), {})
+            client.assert_called_with("api.github.com", timeout=45)
+            self.assertEqual(
+                client.return_value.request.call_args.args[1],
+                "/repos/example/demo/" + path,
+            )
+        response.status = 302
+        with self.assertRaises(RuntimeError):
+            choose.api("issues/1")

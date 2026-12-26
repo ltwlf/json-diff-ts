@@ -175,7 +175,14 @@ def bind_bundle(root, base, head):
     if git("show", "-s", "--format=%P", head).decode().strip() != base:
         raise ValueError("Expected one commit directly on the trusted base")
     bundles = list(root.glob("aw-*.bundle"))
-    if len(bundles) != 1 or bundles[0].is_symlink() or list(root.glob("aw-*.patch")):
+    if (
+        len(bundles) != 1
+        or bundles[0].is_symlink()
+        or not bundles[0].is_file()
+        or bundles[0].stat().st_uid != os.getuid()
+        or bundles[0].stat().st_mode & 0o022
+        or list(root.glob("aw-*.patch"))
+    ):
         raise ValueError("Expected exactly one Git bundle")
     refs = git("bundle", "list-heads", str(bundles[0])).decode().splitlines()
     if len(refs) != 1 or refs[0].split()[0] != head:
@@ -195,7 +202,11 @@ def main():
         raise ValueError("A question cannot authorize a draft")
     if head == base or git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("Expected a clean local commit")
-    bind_bundle(Path("/tmp/gh-aw"), base, head)
+    # gh-aw stages artifacts below the runner's shared temporary directory.
+    root = Path(tempfile.gettempdir()) / "gh-aw"
+    if root.is_symlink() or root.stat().st_uid != os.getuid():
+        raise ValueError("Expected runner-owned artifact directory")
+    bind_bundle(root, base, head)
     files = changes(base, head, conf["paths"], conf["suite"])
     verify(base, files, conf["suite"])
     print(f"Passed offline verification of {len(files)} files at {head}")

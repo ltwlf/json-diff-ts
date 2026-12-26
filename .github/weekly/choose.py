@@ -3,7 +3,7 @@
 import json
 import os
 import re
-import subprocess
+from http.client import HTTPSConnection
 from pathlib import Path
 
 BOT = 49699333
@@ -27,12 +27,35 @@ SENSITIVE = re.compile(
 )
 
 
-def api(path):
-    return json.loads(
-        subprocess.check_output(
-            ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"], timeout=45
+def api(path, *, message=None):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+", repo)
+        or not re.fullmatch(r"[a-zA-Z0-9_./?&=-]+", path)
+        or ".." in path
+        or path.startswith("/")
+    ):
+        raise ValueError("Invalid repository route")
+    if message is not None and not re.fullmatch(r"issues/[0-9]+/comments", path):
+        raise ValueError("Unsupported write")
+    client = HTTPSConnection("api.github.com", timeout=45)
+    try:
+        client.request(
+            "GET" if message is None else "POST",
+            f"/repos/{repo}/{path}",
+            body=None if message is None else json.dumps({"body": message}),
+            headers={
+                "User-Agent": "weekly-maintainer",
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+            },
         )
-    )
+        response = client.getresponse()
+        if response.status != (200 if message is None else 201):
+            raise RuntimeError(f"GitHub returned {response.status}")
+        return json.load(response)
+    finally:
+        client.close()
 
 
 def available(item):

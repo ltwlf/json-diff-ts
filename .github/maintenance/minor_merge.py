@@ -46,7 +46,10 @@ def only_minors(message):
             return False
         seen.add(record["name"])
         remaining = remaining[record.end() :]
-    return bool(seen)
+    # Each unique trailer entry already matched exactly one distinct sentence.
+    # Count the reverse direction too, including malformed or conflicting versions.
+    sentences = sum(line.lstrip().startswith(("Updates ", "Bumps [")) for line in body.splitlines())
+    return bool(seen) and sentences == len(seen)
 
 
 def api(path, *args):

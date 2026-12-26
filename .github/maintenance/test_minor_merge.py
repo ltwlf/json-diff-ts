@@ -58,6 +58,14 @@ class MergePolicy(unittest.TestCase):
         ):
             self.assertFalse(only_minors(bad))
 
+    def test_extra_update_sentence_holds_group(self):
+        for extra in (
+            "Updates `third` from 1.0.0 to 2.0.0",
+            "Updates `demo` from 1.0.0 to 1.0.1",
+            "Bumps [demo](https://example.com) from 1.0.0 to 2.0.0.",
+        ):
+            self.assertFalse(only_minors(extra + "\n" + MESSAGE))
+
     def test_quoted_scoped_names(self):
         # Dependabot quotes scoped packages in its YAML trailer (51674a9).
         for quote in ('"', "'"):

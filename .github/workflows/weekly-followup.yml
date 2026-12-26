@@ -55,6 +55,7 @@ jobs:
         run: python3 -I .github/weekly/followup.py plan
         env:
           GH_TOKEN: ${{ github.token }}
+          MAINTAINER_APP_BOT_ID: ${{ vars.MAINTAINER_APP_BOT_ID }}
           TARGET: ${{ inputs.pr }}
           EXPECTED_HEAD: ${{ inputs.expected_head }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
@@ -86,6 +87,7 @@ jobs:
       - run: python3 -I .github/weekly/followup.py publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MAINTAINER_APP_BOT_ID: ${{ vars.MAINTAINER_APP_BOT_ID }}
           TARGET: ${{ inputs.pr }}
           EXPECTED_HEAD: ${{ inputs.expected_head }}
           NUMBER: ${{ needs.verify.outputs.number }}

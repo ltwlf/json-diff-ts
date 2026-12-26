@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import patch
 
@@ -170,3 +171,43 @@ class DraftTests(unittest.TestCase):
         )
         api.return_value = {"sha": "b" * 40}
         self.assertFalse(draft.verdict([CLEAN], HEAD))
+
+    @patch.dict(os.environ, MAINTAINER_APP_BOT_ID="12345")
+    def test_scoped_app_refresh(self):
+        def merged(parent, sha, user):
+            return dict(
+                sha=sha,
+                author=user,
+                parents=[dict(sha=parent["sha"]), dict(sha="b" * 40)],
+                commit=dict(verification=dict(verified=True), message="Merge branch"),
+            )
+
+        def allowed(*changes, cfg=CFG):
+            p = PR | dict(
+                commits=len(changes) + 1, head=PR["head"] | dict(sha=changes[-1]["sha"])
+            )
+            return draft.lineage([COMMIT, *changes], p, cfg)
+
+        bot = dict(id=12345, type="Bot")
+        app = merged(COMMIT, "c" * 40, bot)
+        self.assertTrue(allowed(app))
+        for user in [dict(id=12345, type="User"), dict(id=7, type="Bot"), None]:
+            self.assertFalse(allowed(app | dict(author=user)))
+        with patch.dict(os.environ, MAINTAINER_APP_BOT_ID=""):
+            self.assertFalse(allowed(app))
+        correction = app | dict(
+            sha="e" * 40,
+            parents=[dict(sha=app["sha"])],
+            commit=app["commit"] | dict(message=draft.FIX),
+        )
+        self.assertFalse(allowed(app, correction))
+        self.assertTrue(allowed(app, correction | dict(author=dict(id=draft.ACTIONS))))
+        prior = merged(COMMIT, "d" * 40, dict(id=draft.ACTIONS))
+        current = merged(prior, "f" * 40, bot)
+        self.assertFalse(allowed(prior, current))
+        pilot = CFG | dict(prior_actions_refreshes={"43": prior["sha"]})
+        self.assertTrue(allowed(prior, current, cfg=pilot))
+        self.assertFalse(
+            allowed(prior, current | dict(author=prior["author"]), cfg=pilot)
+        )
+        self.assertFalse(allowed(prior | dict(author=bot), current, cfg=pilot))

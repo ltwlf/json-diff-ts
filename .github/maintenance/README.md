@@ -28,3 +28,15 @@ For a failure, verify the current SHA, inspect the first failed step and try the
 smallest isolated change on a separate branch. Keep major migrations separate.
 Use the project's existing CI commands and preserve the zero-runtime-dependency
 contract. Check for an existing fix before opening a draft.
+
+## Minor auto-merge
+
+A scheduled run rechecks open proposals every two hours from trusted master.
+A manual run previews decisions. Set the repository variable
+`DEPENDABOT_MINOR_AUTOMERGE=off` to suspend writes.
+
+Only a single verified bot commit directly on current master can qualify. Every
+entry must document a minor version increase. Unknown formats, mixed updates,
+outdated bases, review threads and failed or pending checks stay open. The
+workflow reads metadata only and rechecks the exact head before one conditional
+squash merge. Keep strict branch protection and required checks enabled.

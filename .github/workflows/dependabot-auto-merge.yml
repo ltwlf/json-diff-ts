@@ -16,15 +16,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  auto-merge:
+  verify-trigger:
     if: >-
       github.repository == 'ltwlf/json-diff-ts' &&
       github.ref == 'refs/heads/master' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'pull_request' &&
         github.event.workflow_run.head_repository.id == github.event.repository.id &&
-        github.event.workflow_run.actor.id == 49699333 &&
         github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+            run=$(gh api "repos/ltwlf/json-diff-ts/actions/runs/$RUN_ID")
+              jq -e '
+                .event == "pull_request" and .conclusion == "success" and
+                .head_repository.id == 224980941 and .actor.id == 49699333 and
+                (.name == "CI" or .name == "CodeQL") and
+                (.head_branch | startswith("dependabot/npm_and_yarn/"))
+              ' <<< "$run" > /dev/null || exit 0
+            # Give external checks time to reach branch protection.
+            sleep 20
+          fi
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+
+  auto-merge:
+    needs: verify-trigger
+    if: needs.verify-trigger.outputs.verified == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -33,17 +62,14 @@ jobs:
       checks: read
       statuses: read
     steps:
-      # Read only trusted default-branch code. No PR checkout, caches or artifacts.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/heads/master
-          persist-credentials: false
-          sparse-checkout: .github/maintenance
-      - name: Allow check results to reach branch protection
-        if: github.event_name == 'workflow_run'
-        run: sleep 20
       - name: Evaluate verified Dependabot commits
         env:
           GH_TOKEN: ${{ github.token }}
           APPLY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' }}
-        run: python3 -I .github/maintenance/minor_merge.py
+        # Fetch only the policy at the trusted default-branch workflow revision.
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/ltwlf/json-diff-ts/contents/.github/maintenance/minor_merge.py?ref=$GITHUB_WORKFLOW_SHA" \
+            > "$RUNNER_TEMP/minor_merge.py"
+          python3 -I "$RUNNER_TEMP/minor_merge.py"

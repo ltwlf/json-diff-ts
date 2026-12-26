@@ -32,7 +32,8 @@ contract. Check for an existing fix before opening a draft.
 ## npm minor and patch auto-merge
 
 Successful CI and CodeQL runs for same-repository Dependabot npm PRs wake
-the policy on trusted master. After a short delay for status propagation it
+the policy on trusted master. A separate read-only job verifies the run through
+the Actions API. After a short delay for status propagation the merge job
 rechecks open PRs from scratch, oldest eligible first. It never uses artifacts,
 caches or code from the triggering run. The two-hour schedule remains a fallback
 for late checks and missed events.

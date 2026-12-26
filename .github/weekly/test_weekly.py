@@ -234,6 +234,34 @@ class Selection(unittest.TestCase):
             choose.proposals(CONF, {})
 
     @patch("choose.api")
+    def test_prefer_integrations_and_ignore_dismissed_forks(self, api):
+        head = BOT_PR["head"] | dict(ref="copilot/queue")
+        proposal = BOT_PR | dict(
+            title="Add counter", body="Refs #4", head=head, state="closed"
+        )
+        fork = proposal | dict(head=head | dict(repo={"full_name": "another/fork"}))
+        api.return_value = [fork]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {})
+        api.return_value = [fork | dict(merged_at="today")]
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {"feature-counter": "PR #4 (merged)"})
+        merged = proposal | dict(number=10, merged_at="today")
+        for history in (
+            [proposal, merged],
+            [merged, proposal],
+            [merged, proposal | dict(state="open")],
+        ):
+            api.return_value = history
+            seen = {}
+            choose.proposals(CONF, seen)
+            self.assertEqual(
+                seen,
+                {"feature-counter": "PR #10 (merged)", "issue-4": "PR #10 (merged)"},
+            )
+
+    @patch("choose.api")
     def test_issue_evidence(self, api):
         head = BOT_PR["head"] | dict(ref="copilot/queue")
         proposal = BOT_PR | dict(title="Fixes #4", head=head, merged_at="today")

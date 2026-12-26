@@ -11,7 +11,7 @@ VERSION = r"(?:0|[1-9][0-9]*)"
 RELEASE = rf"{VERSION}\.{VERSION}\.{VERSION}"
 NAME = r"[@a-zA-Z0-9_./-]+"
 RECORD = re.compile(
-    rf"- dependency-name: (?P<name>{NAME})\n"
+    rf"""- dependency-name: (?P<quote>["']?)(?P<name>{NAME})(?P=quote)\n"""
     rf"  dependency-version: (?P<version>{RELEASE})\n"
     r"  dependency-type: (?:direct:development|direct:production|indirect)\n"
     r"(?:  update-type: version-update:semver-minor\n)?"

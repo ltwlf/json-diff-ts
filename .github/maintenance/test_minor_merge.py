@@ -58,6 +58,15 @@ class MergePolicy(unittest.TestCase):
         ):
             self.assertFalse(only_minors(bad))
 
+    def test_quoted_scoped_names(self):
+        # Dependabot quotes scoped packages in its YAML trailer (51674a9).
+        for quote in ('"', "'"):
+            quoted = MESSAGE.replace("dependency-name: @org/lib", f"dependency-name: {quote}@org/lib{quote}")
+            self.assertTrue(only_minors(quoted))
+            self.assertFalse(only_minors(quoted.replace(f"@org/lib{quote}", "@org/lib")))
+            self.assertFalse(only_minors(quoted.replace(f"@org/lib{quote}", f"demo{quote}")))
+            self.assertFalse(only_minors(quoted.replace("`@org/lib`", "`@org/other`")))
+
     def test_single_signed_pair_without_type(self):
         text = """Bumps [demo](https://example.com) from 7.0.6 to 7.1.2.
 

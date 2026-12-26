@@ -1,13 +1,9 @@
 name: Dependabot minor auto-merge
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: ['dependabot/**']
-  # Required checks outside CI can finish later.
+  # No contributor-triggered event runs this write-capable job.
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 */2 * * *'
   workflow_dispatch: {} # Read-only preview
 
 permissions: {}
@@ -19,11 +15,7 @@ jobs:
   auto-merge:
     if: >-
       github.repository == 'ltwlf/json-diff-ts' &&
-      github.ref == 'refs/heads/master' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.id == github.event.repository.id))
+      github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -41,5 +33,5 @@ jobs:
       - name: Evaluate verified Dependabot commits
         env:
           GH_TOKEN: ${{ github.token }}
-          APPLY: ${{ github.event_name != 'workflow_dispatch' && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' }}
+          APPLY: ${{ github.event_name == 'schedule' && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' }}
         run: python3 -I .github/maintenance/minor_merge.py

@@ -31,8 +31,8 @@ contract. Check for an existing fix before opening a draft.
 
 ## Minor auto-merge
 
-A completed Dependabot CI run and a six-hour schedule recheck open proposals from
-trusted master. A manual run previews decisions. Set the repository variable
+A scheduled run rechecks open proposals every two hours from trusted master.
+A manual run previews decisions. Set the repository variable
 `DEPENDABOT_MINOR_AUTOMERGE=off` to suspend writes.
 
 Only a single verified bot commit directly on current master can qualify. Every

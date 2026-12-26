@@ -171,9 +171,22 @@ Signed-off-by: dependabot[bot] <support@github.com>"""
 
     @patch("minor_merge.review_and_checks_clear", return_value=True)
     @patch("minor_merge.api")
+    def test_skip_ineligible_older_update(self, api, checks):
+        stale = PR | {"number": 40, "mergeable_state": "behind"}
+        api.side_effect = [
+            [PR, stale], stale, COMMIT,
+            PR, COMMIT, {"sha": BASE}, PR, COMMIT, {"sha": BASE},
+            {"merged": True, "sha": "done"},
+        ]
+        reconcile(apply=True)
+        self.assertEqual(api.call_args_list[1].args, ("pulls/40",))
+        self.assertEqual(api.call_args.args[0], "pulls/41/merge")
+
+    @patch("minor_merge.review_and_checks_clear", return_value=True)
+    @patch("minor_merge.api")
     def test_merge_one_exact_head(self, api, checks):
         api.side_effect = [
-            [PR, PR],
+            [PR | {"number": 42}, PR],
             PR,
             COMMIT,
             {"sha": BASE},

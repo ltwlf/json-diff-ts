@@ -93,6 +93,23 @@ class Selection(unittest.TestCase):
             self.assertEqual(
                 bool(choose.failed_update([BOT_PR], REPO, "main")), verified
             )
+        run = failure["check_runs"][0]
+        for name, expected in (
+            ("CI", False),
+            ("Backend tests (web-api)", True),
+            ("SPACES tests", True),
+            ("spaces-unit / hosted / SPACES unit tests (1)", True),
+            ("frontend-unit / hosted / Frontend unit tests (2)", True),
+            ("spaces-unit / spot / SPACES unit tests (Spot, 3) [isolated]", True),
+            ("spaces-graph / hosted / SPACES graph tests (1)", True),
+            ("eomi-cli / hosted / LYKOMI Shell (Linux, 1)", True),
+            ("frontend-unit / hosted / validate", False),
+        ):
+            api.side_effect = [{"check_runs": [run | {"name": name}]}, [commit]]
+            self.assertEqual(
+                bool(choose.failed_update([BOT_PR], REPO, "main", native=True)),
+                expected,
+            )
         commit["commit"]["message"] = commit["commit"]["message"].replace(
             "semver-patch", "semver-major"
         )
@@ -112,18 +129,31 @@ class Selection(unittest.TestCase):
     def test_duplicate_and_base_change(self, api):
         api.side_effect = [{"sha": "base"}, [], [], []]
         self.assertEqual(choose.assignment(CONF), "feature counter")
-        api.side_effect = [{"sha": "base"}, [], [], [dict(title="Add counter")]]
+        api.side_effect = [
+            {"sha": "base"},
+            [BOT_PR | dict(title="Add counter")],
+            [],
+            [],
+        ]
         self.assertIsNone(choose.assignment(CONF))
         api.side_effect = [{"sha": "other"}]
         self.assertIsNone(choose.assignment(CONF))
         api.side_effect = [
             {"sha": "base"},
+            [],
             [BOT_PR | dict(user={"id": choose.ACTIONS}, title="[weekly] pending")],
         ]
         self.assertIsNone(choose.assignment(CONF))
 
+        repair = BOT_PR | {
+            "head": BOT_PR["head"] | {"ref": "maintenance/framework-core-1.0"}
+        }
+        api.side_effect = [{"sha": "base"}, [], [BOT_PR, repair]]
+        self.assertIsNone(choose.assignment(CONF | {"suite": "native"}))
+
+    @patch("choose.attempts", return_value={})
     @patch("choose.assignment", return_value="feature counter")
-    def test_no_inference_on_dispatch_retry_or_disabled(self, assign):
+    def test_no_inference_on_dispatch_retry_or_disabled(self, assign, attempts):
         profile = (
             json.loads(Path(__file__).with_name("profile.json").read_text())
             if Path(__file__).with_name("profile.json").exists()
@@ -149,6 +179,7 @@ class Selection(unittest.TestCase):
                     GITHUB_REF="refs/heads/" + profile["branch"],
                     GITHUB_STEP_SUMMARY=str(root / "summary"),
                     GITHUB_OUTPUT=str(out),
+                    RUNNER_TEMP=folder,
                     ENABLED=enabled,
                     GITHUB_EVENT_NAME=event,
                     GITHUB_RUN_ATTEMPT=attempt,
@@ -189,9 +220,138 @@ class Selection(unittest.TestCase):
 
     @patch("choose.api")
     def test_feature_history(self, api):
-        full = [dict(title="Other")] * 100
-        api.side_effect = [full, [dict(title="Dismissed COUNTER")]]
-        self.assertEqual(choose.unproposed(["counter", "next"]), "feature next")
+        full = [BOT_PR | dict(title="Other")] * 100
+        api.side_effect = [
+            full,
+            [BOT_PR | dict(title="Dismissed COUNTER", state="closed")],
+        ]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {"feature-counter": "PR #4 (closed)"})
         self.assertIn("page=2", api.call_args.args[0])
         api.side_effect = [full] * 100
-        self.assertIsNone(choose.unproposed(["counter"]))
+        with self.assertRaises(RuntimeError):
+            choose.proposals(CONF, {})
+
+    @patch("choose.api")
+    def test_prefer_integrations_and_ignore_dismissed_forks(self, api):
+        head = BOT_PR["head"] | dict(ref="copilot/queue")
+        proposal = BOT_PR | dict(
+            title="Add counter", body="Refs #4", head=head, state="closed"
+        )
+        fork = proposal | dict(head=head | dict(repo={"full_name": "another/fork"}))
+        api.return_value = [fork]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {})
+        api.return_value = [fork | dict(merged_at="today")]
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {"feature-counter": "PR #4 (merged)"})
+        merged = proposal | dict(number=10, merged_at="today")
+        for history in (
+            [proposal, merged],
+            [merged, proposal],
+            [merged, proposal | dict(state="open")],
+        ):
+            api.return_value = history
+            seen = {}
+            choose.proposals(CONF, seen)
+            self.assertEqual(
+                seen,
+                {"feature-counter": "PR #10 (merged)", "issue-4": "PR #10 (merged)"},
+            )
+
+    @patch("choose.api")
+    def test_issue_evidence(self, api):
+        head = BOT_PR["head"] | dict(ref="copilot/queue")
+        proposal = BOT_PR | dict(title="Fixes #4", head=head, merged_at="today")
+        api.side_effect = [[proposal | dict(head=head | dict(repo=None))], [proposal]]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertFalse(seen)
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {"issue-4": "PR #4 (merged)"})
+        self.assertEqual(
+            choose.choose_issue([ITEM, ITEM | dict(number=5)], [], seen),
+            "feature issue #5",
+        )
+
+    @patch("choose.api")
+    def test_non_closing_issue_references(self, api):
+        proposal = BOT_PR | dict(
+            head=BOT_PR["head"] | dict(ref="copilot/queue"),
+            title="Repair",
+            state="closed",
+        )
+        for text in (
+            "Refs #4",
+            "Fix #4",
+            "See #4",
+            "https://github.com/example/demo/issues/4",
+            "example/demo#4",
+        ):
+            api.return_value = [
+                proposal
+                | dict(
+                    body=text
+                    + " unrelated/demo#8 https://github.com/other/demo/issues/7"
+                )
+            ]
+            seen = {}
+            choose.proposals(CONF, seen)
+            self.assertEqual(seen, {"issue-4": "PR #4 (closed)"})
+
+    @patch("choose.api")
+    def test_only_scheduled_local_markers(self, api):
+        run = dict(
+            id=14,
+            event="schedule",
+            head_repository=dict(full_name=REPO),
+            head_branch="main",
+            conclusion="failure",
+        )
+        artifact = dict(name="weekly-attempt-feature-counter", expired=False)
+        api.side_effect = [
+            dict(
+                workflow_runs=[
+                    run | dict(event="workflow_dispatch"),
+                    run | dict(head_branch="other"),
+                    run | dict(head_repository=None),
+                    run,
+                ]
+            ),
+            dict(
+                total_count=3,
+                artifacts=[
+                    artifact,
+                    artifact | dict(name="weekly-attempt-issue-4", expired=True),
+                    artifact | dict(name="weekly-attempt-issue-6\ntext"),
+                ],
+            ),
+        ]
+        self.assertEqual(choose.attempts(CONF), {"feature-counter": "run 14 (failure)"})
+        self.assertEqual(api.call_count, 2)
+        self.assertEqual(choose.attempts(CONF | dict(suite="native")), {})
+
+    @patch.dict(os.environ, GITHUB_SHA="base")
+    @patch("choose.api")
+    def test_skip_attempts_and_retired_tasks(self, api):
+        api.side_effect = [{"sha": "base"}, [], [], []]
+        config = CONF | dict(
+            features={"counter": "", "voice": "", "next": ""}, retired=["feature-voice"]
+        )
+        self.assertEqual(
+            choose.assignment(config, {"feature-counter": "run 14"}), "feature next"
+        )
+        api.reset_mock()
+        sha = BOT_PR["head"]["sha"]
+        task = f"repair compatibility for Dependabot PR #4 at {sha}"
+        self.assertIsNone(
+            choose.failed_update([BOT_PR], REPO, "main", seen={choose.task_key(task)})
+        )
+        api.assert_not_called()
+        self.assertEqual(
+            choose.task_key("answer issue #5 at 2026-01-02T03:04:05Z"), "issue-5"
+        )
+        with self.assertRaises(ValueError):
+            choose.task_key("feature other\nextra")

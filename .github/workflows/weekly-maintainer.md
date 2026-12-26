@@ -37,12 +37,28 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+          sparse-checkout: /.github/weekly/
+          sparse-checkout-cone-mode: false
       - run: python3 -B -m unittest discover -s .github/weekly
       - id: pick
         run: python3 -I .github/weekly/choose.py
         env:
           GH_TOKEN: ${{ github.token }}
           ENABLED: ${{ vars.WEEKLY_MAINTAINER }}
+      - name: Confirm unused weekly budget
+        if: >-
+          github.event_name == 'schedule' && github.run_attempt == 1 &&
+          vars.WEEKLY_MAINTAINER == 'true' && steps.pick.outputs.go == 'no' &&
+          needs.activation.outputs.daily_ai_credits_guardrail_status == 'under_budget' &&
+          needs.activation.outputs.daily_ai_credits_exceeded != 'true'
+        run: echo "Unused weekly slot with positive credit decision"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.pick.outputs.go == 'yes'
+        with:
+          name: ${{ steps.pick.outputs.marker }}
+          path: ${{ runner.temp }}/weekly-task.txt
+          retention-days: 90
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.pick.outputs.go == 'yes' && startsWith(steps.pick.outputs.subject, 'answer issue ')
         with:
@@ -67,6 +83,7 @@ safe-outputs:
   report-failure-as-issue: false
   create-pull-request:
     title-prefix: "[weekly] "
+    branch-prefix: "weekly/"
     draft: true
     patch-format: bundle
     max: 1

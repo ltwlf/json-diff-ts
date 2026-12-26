@@ -31,7 +31,12 @@ contract. Check for an existing fix before opening a draft.
 
 ## npm minor and patch auto-merge
 
-A scheduled run rechecks open proposals every two hours from trusted master.
+Successful CI and CodeQL runs for same-repository Dependabot npm PRs wake
+the policy on trusted master. A separate read-only job verifies the run through
+the Actions API. After a short delay for status propagation the merge job
+rechecks open PRs from scratch, oldest eligible first. It never uses artifacts,
+caches or code from the triggering run. The two-hour schedule remains a fallback
+for late checks and missed events.
 A manual run previews decisions. Set the repository variable
 `DEPENDABOT_MINOR_AUTOMERGE=off` to suspend writes.
 
@@ -41,10 +46,19 @@ Only existing root npm manifests and locks may change. Workflow updates, unknown
 outdated bases, review threads and failed or pending checks stay open. The
 workflow reads metadata only and rechecks the exact head before one conditional
 squash merge. Dependabot checks npm daily with automatic rebasing and a seven-day
-cooldown on new updates. This is not a guarantee of a fresh base. If a PR
-remains behind after a check (especially after 30 days), the Actions warning
-points a maintainer to the PR to comment `@dependabot rebase`. Only a new
-signed commit with passing CI can qualify. No user token is stored.
+cooldown on new updates. To enable assisted refresh set DEPENDABOT_REFRESH=true and store a
+repository-scoped, 30-day Issues write credential in DEPENDABOT_REFRESH_TOKEN.
+No code permission is needed for this credential. Rotate it before expiry.
+Remove the variable to suspend just this job.
+
+Only a first scheduled attempt can post a command. It asks for one rebase
+of a stale single signed routine update with green checks and clear reviews.
+If the exact same head remains behind after at least two hours it can request
+one recreate. This discards changes made after the last inspection if the bot
+processes the comment later. Do not edit bot branches. Set the blocked label
+before intervening and check pending commands. Owner comments with a head
+marker record attempts. Preserve these comments. The job warns after the
+fallback or when history is incomplete. Manual runs only preview.
 Keep strict branch protection and required checks enabled.
 
 ## Hosted maintainer

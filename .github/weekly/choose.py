@@ -132,6 +132,15 @@ def attempts(config):
 def proposals(config, seen):
     # Preserve a durable record after Actions artifacts expire. Only repository
     # agent branches can retire issue identifiers. Never store their text.
+    integrated = set()
+
+    def record(key, result, merged):
+        # Input is chronological. Prefer the latest merge over later proposals.
+        if merged or key not in integrated:
+            seen[key] = result
+        if merged:
+            integrated.add(key)
+
     for page in range(1, 101):
         history = api(
             f"pulls?state=all&sort=created&direction=asc&per_page=100&page={page}"
@@ -146,6 +155,9 @@ def proposals(config, seen):
             result = f"PR #{int(pr['number'])} ({state})"
             head = pr["head"]
             local = (head.get("repo") or {}).get("full_name") == config["repo"]
+            merged = bool(pr.get("merged_at"))
+            if not local and not merged:
+                continue
             agent = local and (
                 head["ref"].startswith("copilot/")
                 or (pr["user"]["id"] == ACTIONS and "[weekly]" in pr["title"].lower())
@@ -154,7 +166,7 @@ def proposals(config, seen):
                 if re.search(
                     r"(?<![a-z0-9-])" + re.escape(key) + r"(?![a-z0-9-])", text
                 ):
-                    seen[task_key("feature " + key)] = result
+                    record(task_key("feature " + key), result, merged)
             if not agent:
                 continue
             # Non-closing references such as "Refs #4" and local issue URLs
@@ -162,7 +174,7 @@ def proposals(config, seen):
             repo = re.escape(config["repo"].lower())
             refs = rf"(?<![\w/.-])(?:#|{repo}#|https://github\.com/{repo}/issues/)([1-9][0-9]*)\b"
             for n in re.findall(refs, text):
-                seen[f"issue-{n}"] = result
+                record(f"issue-{n}", result, merged)
         if len(history) < 100:
             return
     raise RuntimeError("Incomplete proposal history")

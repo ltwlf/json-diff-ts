@@ -4,20 +4,16 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from choose import api
 
 ACTIONS, CODEX, COPILOT = 41898282, 199175422, 198982749
 STOP = {"no-ai", "human-only", "blocked", "do-not-merge", "security", "wip"}
 FIX = "Repair reviewed weekly draft"
 SHA = re.compile("[0-9a-f]{40}")
-
-
-def api(path, *args):
-    repo = os.environ["GITHUB_REPOSITORY"]
-    raw = subprocess.check_output(
-        ["gh", "api", f"repos/{repo}/{path}", *args], timeout=35
-    )
-    return json.loads(raw) if raw else {}
 
 
 def profile():

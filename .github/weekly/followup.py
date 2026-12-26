@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from http.client import HTTPSConnection
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -285,8 +286,35 @@ def request_review(n, head):
     p = draft.api(f"pulls/{n}")
     if p["head"]["sha"] != head or not draft.eligible(p, draft.profile()):
         raise RuntimeError("Draft changed before review")
-    draft.api(f"issues/{n}/comments", "-f", "body=@codex review")
+    draft.api(f"issues/{n}/comments", message="@codex review")
     draft.report("Requested independent Codex review. Check for a signed receipt.")
+
+
+def update_branch(number, head):
+    repo = ENV["GITHUB_REPOSITORY"]
+    if not draft.SHA.fullmatch(head) or not re.fullmatch(
+        r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", repo
+    ):
+        raise ValueError("Invalid update target")
+    client = HTTPSConnection("api.github.com", timeout=35)
+    try:
+        client.request(
+            "PUT",
+            f"/repos/{repo}/pulls/{int(number)}/update-branch",
+            body=json.dumps({"expected_head_sha": head}),
+            headers={
+                "Authorization": "Bearer " + ENV["GH_TOKEN"],
+                "User-Agent": "weekly-draft",
+                "Content-Type": "application/json",
+            },
+        )
+        response = client.getresponse()
+        if response.status != 202:
+            raise RuntimeError(
+                f"GitHub rejected the draft update (HTTP {response.status})"
+            )
+    finally:
+        client.close()
 
 
 def publish():
@@ -319,9 +347,7 @@ def publish():
     ):
         raise RuntimeError("Draft changed before publication")
     if task == "refresh":
-        draft.api(
-            f"pulls/{n}/update-branch", "-X", "PUT", "-f", "expected_head_sha=" + sha
-        )
+        update_branch(n, sha)
         draft.report(
             f"Requested a non-rewriting base update on draft #{n}. Verify the new CI and review."
         )

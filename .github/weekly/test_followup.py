@@ -106,7 +106,7 @@ class FollowUp(unittest.TestCase):
         PAYLOAD="W10=",
         DIGEST=follow.fingerprint(FILES, [PR["head"]["ref"], []]),
     )
-    @patch("draft.api")
+    @patch("followup.update_branch")
     @patch("draft.report")
     @patch("draft.profile", return_value=CFG)
     @patch("followup.prepare", return_value=FILES)
@@ -124,9 +124,7 @@ class FollowUp(unittest.TestCase):
             api.assert_not_called()
         inspect.side_effect = [original, original]
         follow.publish()
-        api.assert_called_once_with(
-            "pulls/43/update-branch", "-X", "PUT", "-f", "expected_head_sha=" + HEAD
-        )
+        api.assert_called_once_with(43, HEAD)
 
     @patch.dict(
         os.environ,
@@ -188,3 +186,22 @@ class FollowUp(unittest.TestCase):
         result = unittest.TestResult()
         unittest.defaultTestLoader.loadTestsFromModule(module).run(result)
         self.assertEqual((result.testsRun, len(result.failures)), (1, 1))
+
+    @patch.dict(os.environ, GITHUB_REPOSITORY="example/demo", GH_TOKEN="placeholder")
+    @patch("followup.HTTPSConnection")
+    def test_update_target(self, client):
+        connection = client.return_value
+        connection.getresponse.return_value.status = 202
+        follow.update_branch(43, HEAD)
+        client.assert_called_once_with("api.github.com", timeout=35)
+        self.assertEqual(
+            connection.request.call_args.args,
+            ("PUT", "/repos/example/demo/pulls/43/update-branch"),
+        )
+        self.assertEqual(
+            json.loads(connection.request.call_args.kwargs["body"]),
+            {"expected_head_sha": HEAD},
+        )
+        connection.getresponse.return_value.status = 422
+        with self.assertRaises(RuntimeError):
+            follow.update_branch(43, HEAD)

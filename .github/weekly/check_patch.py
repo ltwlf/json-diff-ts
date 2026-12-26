@@ -175,18 +175,34 @@ def bind_bundle(root, base, head):
     if git("show", "-s", "--format=%P", head).decode().strip() != base:
         raise ValueError("Expected one commit directly on the trusted base")
     bundles = list(root.glob("aw-*.bundle"))
-    if (
-        len(bundles) != 1
-        or bundles[0].is_symlink()
-        or not bundles[0].is_file()
-        or bundles[0].stat().st_uid != os.getuid()
-        or bundles[0].stat().st_mode & 0o022
-        or list(root.glob("aw-*.patch"))
-    ):
-        raise ValueError("Expected exactly one Git bundle")
+    patches = list(root.glob("aw-*.patch"))
+    if len(bundles) != 1 or patches != [bundles[0].with_suffix(".patch")]:
+        raise ValueError("Expected one matching Git bundle and policy patch")
+    for artifact in [*bundles, *patches]:
+        if (
+            artifact.is_symlink()
+            or not artifact.is_file()
+            or artifact.stat().st_uid != os.getuid()
+            or artifact.stat().st_mode & 0o022
+        ):
+            raise ValueError("Unexpected artifact type or ownership")
     refs = git("bundle", "list-heads", str(bundles[0])).decode().splitlines()
     if len(refs) != 1 or refs[0].split()[0] != head:
         raise ValueError("Proposed commit differs from tested checkout")
+    # gh-aw writes a companion format-patch for file policy, even in bundle
+    # mode. Reconstruct its tree without changing the checkout or real index.
+    with tempfile.TemporaryDirectory() as folder:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / "index"))
+
+        def indexed(*args):
+            return subprocess.check_output(
+                ["git", "-c", "core.fsmonitor=false", *args], env=env, timeout=45
+            )
+
+        indexed("read-tree", base)
+        indexed("apply", "--cached", "--whitespace=nowarn", "--", str(patches[0]))
+        if indexed("write-tree") != git("rev-parse", head + "^{tree}"):
+            raise ValueError("Policy patch differs from tested checkout")
 
 
 def main():

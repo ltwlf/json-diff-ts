@@ -73,19 +73,54 @@ class Verification(unittest.TestCase):
             (b"script", True),
         )
 
-    @patch("check_patch.git")
-    def test_transport(self, git):
+    def test_real_transport_pair(self):
         import tempfile
         from pathlib import Path
+        from contextlib import chdir
 
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "aw-proposal.bundle").touch()
-            git.side_effect = [b"base", b"different refs/heads/x"]
+        with tempfile.TemporaryDirectory() as folder, chdir(folder):
+            root = Path.cwd()
+            bundle = root / "aw-repo-feature.bundle"
+            companion = bundle.with_suffix(".patch")
+            git = checker.git
+            git("init", "-q", "-b", "proposal")
+
+            def commit(text):
+                Path("sample.txt").write_text(text)
+                git("add", "sample.txt")
+                git(
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    "test",
+                )
+                return git("rev-parse", "HEAD").decode().strip()
+
+            base = commit("before\n")
+            head = commit("after\n")
+            git("bundle", "create", str(bundle), base + "..proposal")
+            bundle.chmod(0o644)
             with self.assertRaises(ValueError):
-                checker.bind_bundle(root, "base", "tested")
-            git.side_effect = [b"base", b"tested refs/heads/x"]
-            checker.bind_bundle(root, "base", "tested")
+                checker.bind_bundle(root, base, head)
+            proposal = git("format-patch", "--stdout", base + ".." + head)
+            proposal = proposal.replace(
+                b"\n", b"\nX-GH-AW-Base-Commit: " + base.encode() + b"\n", 1
+            )
+            companion.write_bytes(proposal)
+            companion.chmod(0o644)
+            checker.bind_bundle(root, base, head)
+            companion.write_bytes(proposal.replace(b"+after", b"+other"))
+            with self.assertRaisesRegex(ValueError, "Policy patch differs"):
+                checker.bind_bundle(root, base, head)
+            companion.rename(root / "aw-other.patch")
+            with self.assertRaises(ValueError):
+                checker.bind_bundle(root, base, head)
+            self.assertEqual(git("diff", "--cached"), b"")
 
     @patch.dict(
         "os.environ", GITHUB_SHA="base", HAS_PATCH="true", SUBJECT="feature abc"

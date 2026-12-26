@@ -17,7 +17,7 @@
     "preversion": "npm run lint",
     "version": "npm run format && git add -A src",
     "postversion": "git push && git push --tags",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript-native/bin/tsc --noEmit"
   },
   "files": [
     "dist"
@@ -68,7 +68,8 @@
     "ts-jest": "^29.4.0",
     "tsup": "^8.5.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.34.0"
+    "typescript-eslint": "^8.34.0",
+    "typescript-native": "npm:typescript@7.1.2"
   },
   "exports": {
     ".": {

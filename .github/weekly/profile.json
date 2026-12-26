@@ -1,0 +1,14 @@
+{
+  "repo": "ltwlf/json-diff-ts",
+  "branch": "master",
+  "suite": "npm",
+  "paths": [
+    "src/*.ts",
+    "tests/*.test.ts"
+  ],
+  "issues": true,
+  "features": {
+    "atom-affected-paths": "Bring the Python Delta affected_paths convenience to TypeScript. Reuse existing Atom types and export a non-mutating helper that includes source paths for moves and copies. Cover order, duplicates and empty inputs.",
+    "atom-operation-counts": "Offer a non-mutating count by operation type for an Atom. Preserve the serialized format."
+  }
+}

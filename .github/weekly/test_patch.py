@@ -1,0 +1,88 @@
+from unittest.mock import patch
+import unittest
+import check_patch as checker
+
+
+class Verification(unittest.TestCase):
+    @patch("check_patch.git")
+    def test_fail_closed(self, git):
+        paths = ["src/*.ts", "tests/*.test.ts"]
+        for path in (".github/a.ts", "src/../etc/a.ts", "src/inner/a.ts", "src/a.ts"):
+            git.side_effect = [
+                b"M\0" + path.encode() + b"\0",
+                b"100644 blob x",
+                b"100644 blob x",
+                b"data",
+            ]
+            with self.assertRaises(ValueError):
+                checker.changes("base", "head", paths)
+        for status, mode in ((b"D", b"100644"), (b"A", b"120000")):
+            git.side_effect = [status + b"\0tests/a.test.ts\0", mode + b" blob x"]
+            with self.assertRaises(ValueError):
+                checker.changes("base", "head", paths)
+
+    @patch("check_patch.git")
+    def test_patch(self, git):
+        git.side_effect = [
+            b"M\0src/add.ts\0A\0tests/add.test.ts\0",
+            b"100644 blob a",
+            b"100644 blob a",
+            b"source",
+            b"100644 blob b",
+            b"test",
+        ]
+        self.assertEqual(
+            checker.changes("base", "head", ["src/*.ts", "tests/*.test.ts"]),
+            {"src/add.ts": (b"source", False), "tests/add.test.ts": (b"test", False)},
+        )
+
+    @patch.dict(
+        "os.environ", GITHUB_SHA="base", HAS_PATCH="true", SUBJECT="feature abc"
+    )
+    @patch("check_patch.git", return_value=b"base")
+    def test_missing_commit(self, git):
+        with (
+            patch("check_patch.Path.read_text", return_value="{}"),
+            self.assertRaises(ValueError),
+        ):
+            checker.main()
+
+    def test_collection(self):
+        self.assertFalse(checker.test_path("src/json_atom/test_foo.py", "python"))
+        self.assertFalse(
+            checker.test_path("packages/web-voice/src/adapter/foo.spec.ts", "ui")
+        )
+        self.assertTrue(
+            checker.test_path("packages/web-voice/src/__tests__/a.test.tsx", "ui")
+        )
+
+    @patch("check_patch.git")
+    def test_preserve_mode(self, git):
+        git.side_effect = [
+            b"M\0scripts/a.py\0A\0tests/test_a.py\0",
+            b"100755 blob a",
+            b"100755 blob b",
+            b"script",
+            b"100644 blob c",
+            b"test",
+        ]
+        self.assertEqual(
+            checker.changes("base", "head", ["scripts/*.py", "tests/*.py"], "stdlib")[
+                "scripts/a.py"
+            ],
+            (b"script", True),
+        )
+
+    @patch("check_patch.git")
+    def test_transport(self, git):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "aw-proposal.bundle").touch()
+            git.side_effect = [b"base", b"different refs/heads/x"]
+            with self.assertRaises(ValueError):
+                checker.bind_bundle(root, "base", "tested")
+            git.side_effect = [b"base", b"tested refs/heads/x"]
+            checker.bind_bundle(root, "base", "tested")

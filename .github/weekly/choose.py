@@ -1,0 +1,201 @@
+"""Choose at most one bounded assignment. Never put issue text in job outputs."""
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+BOT = 49699333
+ACTIONS = 41898282
+ASSOCIATES = {"OWNER", "MEMBER", "COLLABORATOR"}
+STOP = {
+    "human-only",
+    "no-ai",
+    "security",
+    "wontfix",
+    "duplicate",
+    "spam",
+    "invalid",
+    "blocked",
+}
+SENSITIVE = re.compile(
+    r"no-ai|human-only|password|credential|token|key vault|secrets?|private key|confidential|security|"
+    r"auth[eno]|permissions?|tenant|customer|billing|deploy|migrat|production|release|"
+    r"delete|prune|vulnerab|exploit|CVE-|GHSA-|github_pat_|gh[pousr]_|sk-[A-Za-z0-9_-]{12,}",
+    re.I,
+)
+
+
+def api(path):
+    return json.loads(
+        subprocess.check_output(
+            ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"], timeout=45
+        )
+    )
+
+
+def available(item):
+    return (
+        item["state"] == "open"
+        and not item["locked"]
+        and not item["assignees"]
+        and not STOP.intersection(label["name"].lower() for label in item["labels"])
+    )
+
+
+def choose_issue(issues, pulls):
+    candidates = []
+    for issue in issues:
+        if (
+            "pull_request" in issue
+            or not available(issue)
+            or issue["comments"]
+            or issue["user"]["type"] != "User"
+        ):
+            continue
+        text = issue["title"] + "\n" + (issue.get("body") or "")
+        if len(text) > 6000 or SENSITIVE.search(text):
+            continue
+        n = int(issue["number"])
+        if any(
+            re.search(
+                rf"(?:#|/issues/){n}\b", pr["title"] + " " + (pr.get("body") or "")
+            )
+            for pr in pulls
+        ):
+            continue
+        labels = {label["name"].lower() for label in issue["labels"]}
+        if not (
+            issue["author_association"] in ASSOCIATES or labels & {"bug", "question"}
+        ):
+            continue
+        if "bug" in labels or re.search(
+            r"\b(bug|regression|fails|broken|crashes)\b", issue["title"], re.I
+        ):
+            candidates.append((0, n, "fix"))
+        elif "question" in labels:
+            candidates.append((1, n, "answer"))
+        elif issue["author_association"] in ASSOCIATES and labels & {
+            "enhancement",
+            "feature",
+        }:
+            candidates.append((2, n, "feature"))
+    if candidates:
+        _, number, kind = min(candidates)
+        if kind == "answer":
+            current = next(i for i in issues if i["number"] == number)
+            return f"answer issue #{number} at {current['updated_at']}"
+        return f"{kind} issue #{number}"
+    return None
+
+
+def failed_update(pulls, repo, branch):
+    eligible = [
+        p
+        for p in pulls
+        if p["user"]["id"] == BOT
+        and not p["draft"]
+        and available(p)
+        and p["base"]["ref"] == branch
+        and (p["head"]["repo"] or {}).get("full_name") == repo
+        and p["head"]["ref"].startswith(
+            ("dependabot/npm_and_yarn/", "dependabot/pip/", "dependabot/uv/")
+        )
+    ]
+    for pr in eligible[:12]:
+        sha = pr["head"]["sha"]
+        runs = api(f"commits/{sha}/check-runs?per_page=100")["check_runs"]
+        if not any(
+            r["app"]["id"] == 15368
+            and r["conclusion"] == "failure"
+            and re.match(
+                r"^(build|build-and-test|test|quality|ci)(?:[ (]|$)", r["name"], re.I
+            )
+            for r in runs
+        ):
+            continue
+        commits = api(f"pulls/{pr['number']}/commits?per_page=2")
+        if len(commits) != 1:
+            continue
+        c = commits[0]
+        trailer = c["commit"]["message"].partition("\n---\nupdated-dependencies:\n")[2]
+        kinds = re.findall(
+            r"^  update-type: version-update:semver-(\w+)$", trailer, re.M
+        )
+        if (
+            not kinds
+            or len(kinds) != trailer.count("- dependency-name:")
+            or not set(kinds) <= {"minor", "patch"}
+        ):
+            continue
+        if (
+            c["sha"] == sha
+            and (c["author"] or {}).get("id") == BOT
+            and c["commit"]["verification"]["verified"] is True
+        ):
+            return (
+                f"repair compatibility for Dependabot PR #{int(pr['number'])} at {sha}"
+            )
+    return None
+
+
+def assignment(config):
+    repo, branch = config["repo"], config["branch"]
+    if api(f"commits/{branch}")["sha"] != os.environ["GITHUB_SHA"]:
+        return None
+    pulls = api("pulls?state=open&per_page=100")
+    if len(pulls) >= 100 or any(
+        p["user"]["id"] == ACTIONS
+        and "[weekly]" in p["title"].lower()
+        or p["head"]["ref"].startswith(("maintenance/repair-", "copilot/"))
+        and (p["head"]["repo"] or {}).get("full_name") == repo
+        for p in pulls
+    ):
+        return None
+    failed = failed_update(pulls, repo, branch)
+    if failed:
+        return failed
+    if config["issues"]:
+        item = choose_issue(api("issues?state=open&sort=updated&per_page=100"), pulls)
+        if item:
+            return item
+    # A finite, repository-owned backlog. Do not retry a dismissed proposal.
+    recent = api("pulls?state=all&sort=updated&per_page=100")
+    for goal in config["features"]:
+        if not re.fullmatch(r"[a-z0-9-]{3,48}", goal):
+            raise ValueError("Invalid feature identifier")
+        if not any(goal in (p["title"] + " " + (p.get("body") or "")) for p in recent):
+            return "feature " + goal
+    return None
+
+
+def main():
+    conf = json.loads(Path(__file__).with_name("profile.json").read_text())
+    repo = os.environ["GITHUB_REPOSITORY"]
+    ref = os.environ["GITHUB_REF"]
+    if repo != conf["repo"] or ref != "refs/heads/" + conf["branch"]:
+        raise RuntimeError(
+            "Repository or default branch does not match the reviewed profile"
+        )
+    task = assignment(conf)
+    active = (
+        conf["suite"] != "native"
+        and os.environ.get("ENABLED") == "true"
+        and os.environ["GITHUB_EVENT_NAME"] == "schedule"
+        and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+        and bool(task)
+    )
+    if active and task.startswith("answer issue #"):
+        (Path(os.environ["RUNNER_TEMP"]) / "selected-question.txt").write_text(task)
+    report = f"### Weekly maintenance\n\n{task or 'No eligible assignment'}\n\nAgent enabled for this run: {active}"
+    print(report)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        print(report, file=out)
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print("go=" + ("yes" if active else "no"), file=out)
+        print("subject=" + (task or "none"), file=out)
+
+
+if __name__ == "__main__":
+    main()

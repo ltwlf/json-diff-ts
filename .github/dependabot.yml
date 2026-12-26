@@ -9,6 +9,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: monday
+    cooldown:
+      default-days: 7
     groups:
       dev-dependencies-minor:
         dependency-type: "development"
@@ -18,13 +21,15 @@ updates:
         dependency-type: "development"
         update-types:
           - "patch"
-          - "major"
     open-pull-requests-limit: 5
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: monday
+    cooldown:
+      default-days: 7
     groups:
       actions-minor:
         patterns:
@@ -36,5 +41,4 @@ updates:
           - "*"
         update-types:
           - "patch"
-          - "major"
     open-pull-requests-limit: 3

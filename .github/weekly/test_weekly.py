@@ -52,6 +52,13 @@ class Selection(unittest.TestCase):
         self.assertEqual(choose.choose_issue([ITEM], []), "feature issue #4")
         self.assertIsNone(choose.choose_issue([ITEM], [{"title": "Fix #4"}]))
 
+    def test_exact_issue_references(self):
+        for ref in ("#4", "/issues/4"):
+            pr = {"title": "Already linked", "body": "See " + ref}
+            self.assertIsNone(choose.choose_issue([ITEM], [pr]))
+            pr["body"] += "0"
+            self.assertEqual(choose.choose_issue([ITEM], [pr]), "feature issue #4")
+
     def test_reservations(self):
         for delta in (
             dict(author_association="NONE"),
@@ -179,3 +186,12 @@ class Selection(unittest.TestCase):
         response.status = 302
         with self.assertRaises(RuntimeError):
             choose.api("issues/1")
+
+    @patch("choose.api")
+    def test_feature_history(self, api):
+        full = [dict(title="Other")] * 100
+        api.side_effect = [full, [dict(title="Dismissed COUNTER")]]
+        self.assertEqual(choose.unproposed(["counter", "next"]), "feature next")
+        self.assertIn("page=2", api.call_args.args[0])
+        api.side_effect = [full] * 100
+        self.assertIsNone(choose.unproposed(["counter"]))

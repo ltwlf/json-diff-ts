@@ -208,6 +208,14 @@ def main():
         raise ValueError("Expected runner-owned artifact directory")
     bind_bundle(root, base, head)
     files = changes(base, head, conf["paths"], conf["suite"])
+    if conf["suite"] == "ui":
+        # Neither the scanner nor its denylist is an allowed candidate path.
+        # The clean checkout still contains the original Git history here.
+        subprocess.run(
+            ["node", "scripts/check-sensitive-terms.mjs", "--range", f"{base}..{head}"],
+            check=True,
+            timeout=90,
+        )
     verify(base, files, conf["suite"])
     print(f"Passed offline verification of {len(files)} files at {head}")
 

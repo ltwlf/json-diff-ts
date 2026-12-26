@@ -68,6 +68,13 @@ def available(item):
 
 
 def choose_issue(issues, pulls):
+    referenced = {
+        ref
+        for pr in pulls
+        for ref in re.findall(
+            r"(?:#|/issues/)([0-9]+)\b", pr["title"] + " " + (pr.get("body") or "")
+        )
+    }
     candidates = []
     for issue in issues:
         if (
@@ -81,12 +88,7 @@ def choose_issue(issues, pulls):
         if len(text) > 6000 or SENSITIVE.search(text):
             continue
         n = int(issue["number"])
-        if any(
-            re.search(
-                rf"(?:#|/issues/){n}\b", pr["title"] + " " + (pr.get("body") or "")
-            )
-            for pr in pulls
-        ):
+        if str(n) in referenced:
             continue
         labels = {label["name"].lower() for label in issue["labels"]}
         if not (
@@ -184,12 +186,26 @@ def assignment(config):
         if item:
             return item
     # A finite, repository-owned backlog. Do not retry a dismissed proposal.
-    recent = api("pulls?state=all&sort=updated&per_page=100")
-    for goal in config["features"]:
-        if not re.fullmatch(r"[a-z0-9-]{3,48}", goal):
-            raise ValueError("Invalid feature identifier")
-        if not any(goal in (p["title"] + " " + (p.get("body") or "")) for p in recent):
-            return "feature " + goal
+    return unproposed(config["features"])
+
+
+def unproposed(features):
+    remaining = list(features)
+    if not all(re.fullmatch(r"[a-z0-9-]{3,48}", goal) for goal in remaining):
+        raise ValueError("Invalid feature identifier")
+    # New PRs cannot move old results to earlier pages in creation order.
+    for page in range(1, 101):
+        if not remaining:
+            return None
+        history = api(
+            f"pulls?state=all&sort=created&direction=asc&per_page=100&page={page}"
+        )
+        for pr in history:
+            text = (pr["title"] + " " + (pr.get("body") or "")).lower()
+            remaining = [goal for goal in remaining if goal not in text]
+        if len(history) < 100:
+            return "feature " + remaining[0] if remaining else None
+    # Incomplete history cannot establish eligibility.
     return None
 
 

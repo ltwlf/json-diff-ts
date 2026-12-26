@@ -86,3 +86,37 @@ class Verification(unittest.TestCase):
                 checker.bind_bundle(root, "base", "tested")
             git.side_effect = [b"base", b"tested refs/heads/x"]
             checker.bind_bundle(root, "base", "tested")
+
+    @patch.dict(
+        "os.environ", GITHUB_SHA="base", HAS_PATCH="true", SUBJECT="feature abc"
+    )
+    @patch("check_patch.verify")
+    @patch(
+        "check_patch.subprocess.run",
+        side_effect=checker.subprocess.CalledProcessError(1, "scan"),
+    )
+    @patch("check_patch.changes", return_value={})
+    @patch("check_patch.bind_bundle")
+    @patch("check_patch.git", side_effect=[b"head", b""])
+    def test_ui_rejects_restricted_commit_before_testing(
+        self, git, bind, changes, run, verify
+    ):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "gh-aw").mkdir()
+            with (
+                patch("check_patch.tempfile.gettempdir", return_value=folder),
+                patch(
+                    "check_patch.Path.read_text",
+                    return_value='{"suite":"ui","paths":[]}',
+                ),
+                self.assertRaises(checker.subprocess.CalledProcessError),
+            ):
+                checker.main()
+            self.assertEqual(
+                run.call_args.args[0],
+                ["node", "scripts/check-sensitive-terms.mjs", "--range", "base..head"],
+            )
+            verify.assert_not_called()

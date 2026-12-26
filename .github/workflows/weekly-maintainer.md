@@ -45,6 +45,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENABLED: ${{ vars.WEEKLY_MAINTAINER }}
+      - name: Confirm unused weekly budget
+        if: >-
+          github.event_name == 'schedule' && github.run_attempt == 1 &&
+          vars.WEEKLY_MAINTAINER == 'true' && steps.pick.outputs.go == 'no' &&
+          needs.activation.outputs.daily_ai_credits_guardrail_status == 'under_budget' &&
+          needs.activation.outputs.daily_ai_credits_exceeded != 'true'
+        run: echo "Unused weekly slot with positive credit decision"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.pick.outputs.go == 'yes'
         with:

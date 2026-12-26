@@ -101,6 +101,7 @@ class DraftTests(unittest.TestCase):
                 [CLEAN] if notes is None else notes,
                 reviews or [],
                 [],
+                {"sha": HEAD},
             ]
             return draft.evidence(PR, native)[0]
 
@@ -154,3 +155,18 @@ class DraftTests(unittest.TestCase):
                 ),
                 "repair",
             )
+
+    @patch("draft.api")
+    def test_receipt_formats(self, api):
+        receipt = CLEAN | dict(
+            body="Codex Review: Didn't find any major issues.\nReviewed commit: " + HEAD
+        )
+        self.assertTrue(draft.verdict([receipt], HEAD))
+        self.assertFalse(
+            draft.verdict(
+                [receipt | dict(body=receipt["body"] + "\nReviewed commit: " + HEAD)],
+                HEAD,
+            )
+        )
+        api.return_value = {"sha": "b" * 40}
+        self.assertFalse(draft.verdict([CLEAN], HEAD))

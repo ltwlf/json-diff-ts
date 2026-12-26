@@ -43,18 +43,35 @@ def unused_slot(cfg):
     jobs = draft.api(f"actions/runs/{int(run['id'])}/attempts/1/jobs?per_page=100")
     if jobs["total_count"] != len(jobs["jobs"]):
         return False
+    decisions = [
+        step["conclusion"]
+        for j in jobs["jobs"]
+        if j["name"] == "choose"
+        for step in j.get("steps", [])
+        if step["name"] == "Confirm unused weekly budget"
+    ]
+    if decisions != ["success"]:
+        return False
     return [j["conclusion"] for j in jobs["jobs"] if j["name"] == "choose"] == [
         "success"
     ] and [j["conclusion"] for j in jobs["jobs"] if j["name"] == "agent"] == ["skipped"]
 
 
 def prepare(cfg, pr):
-    sha = pr["head"]["sha"]
-    base = ENV["GITHUB_SHA"]
-    if check.git("rev-parse", "HEAD").decode().strip() != base:
+    base = check.git("rev-parse", "HEAD").decode().strip()
+    if base != ENV["GITHUB_SHA"]:
         raise ValueError("Expected the trusted default checkout")
-    # Fetch objects only. Never check out a draft or evaluate repository code from it.
-    check.git("fetch", "--no-tags", "--depth=128", "origin", base, sha)
+    # Use a numeric GitHub pull ref, never a branch or revision taken from JSON.
+    # Check the fetched object again because a contributor can update the PR.
+    number = int(pr["number"])
+    if number <= 0:
+        raise ValueError("Invalid pull request number")
+    check.git(
+        "fetch", "--no-tags", "--depth=128", "origin", f"refs/pull/{number}/head", base
+    )
+    sha = check.git("rev-parse", "FETCH_HEAD^{commit}").decode().strip()
+    if sha != pr["head"]["sha"] or not draft.SHA.fullmatch(sha):
+        raise ValueError("Draft moved before verification")
     ancestor = check.git("merge-base", base, sha).decode().strip()
     files = check.changes(ancestor, sha, cfg["paths"], cfg["suite"])
     if (
@@ -114,6 +131,22 @@ def unittest_case(extra, body):
     )
 
 
+def python_case(extra, body):
+    try:
+        tree = ast.parse(extra)
+    except SyntaxError:
+        return False
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        return False
+    case = tree.body[0]
+    return (
+        case.name.startswith("test_")
+        and case.name.encode() not in body
+        and not case.decorator_list
+        and any(isinstance(n, ast.Assert) for n in case.body)
+    )
+
+
 def edits(files, changes, suite):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 6:
         raise ValueError("Expected one small repair")
@@ -149,6 +182,8 @@ def edits(files, changes, suite):
                 or not (
                     unittest_case(extra, body)
                     if suite == "stdlib"
+                    else python_case(extra, body)
+                    if suite == "python"
                     else re.match(pattern, extra, re.S)
                 )
                 or re.search(r"\b(skip|only|xfail|todo)\b", extra, re.I)
@@ -196,11 +231,9 @@ I/O, auth, dependencies, telemetry or release changes. If uncertain return [].""
                 "--max-ai-credits",
                 "100",
                 "--silent",
-                "-p",
-                prompt,
             ],
             text=True,
-            input=context,
+            input=prompt + "\n\n" + context,
             cwd=work,
             env={
                 "HOME": work,

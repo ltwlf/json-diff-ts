@@ -56,11 +56,24 @@ class FollowUp(unittest.TestCase):
             api.return_value = dict(
                 total_count=2,
                 jobs=[
-                    dict(name="choose", conclusion="success"),
+                    dict(
+                        name="choose",
+                        conclusion="success",
+                        steps=[
+                            dict(
+                                name="Confirm unused weekly budget",
+                                conclusion="success",
+                            )
+                        ],
+                    ),
                     dict(name="agent", conclusion=state),
                 ],
             )
             self.assertEqual(follow.unused_slot(CFG), state == "skipped")
+        step = api.return_value["jobs"][0]["steps"][0]
+        step["conclusion"] = "skipped"
+        self.assertFalse(follow.unused_slot(CFG))
+        step["conclusion"] = "success"
         for field in [
             dict(run_attempt=2),
             dict(head_branch="other"),
@@ -205,3 +218,40 @@ class FollowUp(unittest.TestCase):
         connection.getresponse.return_value.status = 422
         with self.assertRaises(RuntimeError):
             follow.update_branch(43, HEAD)
+
+    @patch.dict(os.environ, GITHUB_SHA="b" * 40)
+    @patch("check_patch.git")
+    def test_numeric_pull_ref_and_moved_draft(self, git):
+        git.side_effect = [b"b" * 40, b"", b"c" * 40]
+        with self.assertRaisesRegex(ValueError, "Draft moved"):
+            follow.prepare(CFG, PR)
+        self.assertIn("refs/pull/43/head", git.call_args_list[1].args)
+        self.assertNotIn(HEAD, git.call_args_list[1].args)
+
+    @patch.dict(os.environ, GH_TOKEN="placeholder")
+    @patch("followup.subprocess.run")
+    def test_prompt_contains_evidence_and_file(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = "[]"
+        follow.suggest(FILES, ["failed check"], "npm")
+        self.assertNotIn("-p", run.call_args.args[0])
+        for item in ("untrusted", "failed check", "src/a.ts", "return false;"):
+            self.assertIn(item, run.call_args.kwargs["input"])
+
+    def test_pytest_rejects_replaced_function(self):
+        files = {
+            "src/json_atom/a.py": (b"a=0", False),
+            "tests/test_a.py": (b"def test_existing(): assert False\n", False),
+        }
+        changes = [
+            dict(path="src/json_atom/a.py", old="a=0", new="a=1"),
+            dict(
+                path="tests/test_a.py",
+                old="assert False\n",
+                new="assert False\n\ndef test_existing(): assert True\n",
+            ),
+        ]
+        with self.assertRaises(ValueError):
+            follow.edits(files, changes, "python")
+        changes[1]["new"] = changes[1]["new"].replace("existing", "fresh")
+        self.assertIn("tests/test_a.py", follow.edits(files, changes, "python"))

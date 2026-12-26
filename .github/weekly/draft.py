@@ -114,13 +114,15 @@ def verdict(comments, head):
         if c["user"]["id"] != CODEX:
             continue
         text = c["body"].removeprefix("<!-- codex-review-receipt:v1 -->").strip()
-        match = re.search(r"Reviewed commit:\*\* `([a-f0-9]{7,40})`", text)
-        if (
-            match
-            and head.startswith(match[1])
-            and text.startswith("Codex Review: Didn't find any major issues")
-        ):
-            return True
+        if not re.match(r"Codex Review:\s*Didn't find any major issues\b", text):
+            continue
+        commits = re.findall(
+            r"(?m)^[ \t]*(?:\*\*)?Reviewed commit:(?:\*\*)?[ \t]*`?([0-9a-f]{7,40})`?[ \t]*\r?$",
+            text,
+        )
+        if len(commits) == 1 and head.startswith(commits[0]):
+            if commits[0] == head or api(f"commits/{commits[0]}")["sha"] == head:
+                return True
     return False
 
 

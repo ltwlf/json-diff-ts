@@ -1,7 +1,11 @@
 name: Dependabot npm minor and patch auto-merge
 
 on:
-  # No contributor-triggered event runs this write-capable job.
+  # Use only metadata as a wake-up signal. Never consume the triggering checkout.
+  workflow_run:
+    workflows: [CI, CodeQL]
+    branches: ['dependabot/npm_and_yarn/**']
+    types: [completed]
   schedule:
     - cron: '17 */2 * * *'
   workflow_dispatch: {} # Read-only preview
@@ -15,7 +19,12 @@ jobs:
   auto-merge:
     if: >-
       github.repository == 'ltwlf/json-diff-ts' &&
-      github.ref == 'refs/heads/master'
+      github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id &&
+        github.event.workflow_run.actor.id == 49699333 &&
+        github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -30,8 +39,11 @@ jobs:
           ref: refs/heads/master
           persist-credentials: false
           sparse-checkout: .github/maintenance
+      - name: Allow check results to reach branch protection
+        if: github.event_name == 'workflow_run'
+        run: sleep 20
       - name: Evaluate verified Dependabot commits
         env:
           GH_TOKEN: ${{ github.token }}
-          APPLY: ${{ github.event_name == 'schedule' && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' }}
+          APPLY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' }}
         run: python3 -I .github/maintenance/minor_merge.py

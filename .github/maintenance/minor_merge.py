@@ -4,6 +4,8 @@ import json
 import os
 import re
 import subprocess
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPSConnection
 
 REPO = "ltwlf/json-diff-ts"
 BOT = 49699333
@@ -167,5 +169,90 @@ def reconcile(apply=False):
             return
 
 
+OWNER = 965766
+
+
+def refresh_command(comments, head, now):
+    marker = f"<!-- signed-npm-refresh:{head} -->"
+    rebase = f"@dependabot rebase\n\n{marker}"
+    recreate = f"@dependabot recreate\n\n{marker}"
+    requested = []
+    for comment in comments:
+        if (comment.get("user") or {}).get("id") != OWNER:
+            continue
+        text = comment["body"]
+        if marker not in text:
+            continue
+        if text != rebase or comment["created_at"] != comment["updated_at"]:
+            # Includes an earlier recreate. Never repeat or follow an edited request.
+            return None
+        requested.append(datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00")))
+    if not requested:
+        return rebase
+    if len(requested) == 1 and now - requested[0] >= timedelta(hours=2):
+        return recreate
+    return None
+
+
+def post_command(number, command, token):
+    # The user credential is never used for reads, git operations or merges.
+    client = HTTPSConnection("api.github.com", timeout=30)
+    try:
+        client.request(
+            "POST",
+            f"/repos/{REPO}/issues/{int(number)}/comments",
+            body=json.dumps({"body": command}),
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                     "User-Agent": "signed-npm-refresh"},
+        )
+        response = client.getresponse()
+        if response.status != 201:
+            raise RuntimeError(f"Check refresh token and expiry (GitHub HTTP {response.status})")
+    finally:
+        client.close()
+
+
+def refresh(token=None):
+    pulls = api("pulls?state=open&base=master&sort=created&direction=asc&per_page=100")
+    for item in pulls:
+        if not candidate(item):
+            continue
+        number, head = int(item["number"]), item["head"]["sha"]
+        if decision(number, head) != STALE:
+            continue
+        comments = api(f"issues/{number}/comments?per_page=100")
+        if len(comments) >= 100:
+            print(f"::warning::Incomplete refresh history on #{number}")
+            continue
+        command = refresh_command(comments, head, datetime.now(timezone.utc))
+        if not command:
+            print(f"::warning::Waiting for Dependabot or manual inspection of #{number}")
+            continue
+        if not review_and_checks_clear(number, head):
+            continue
+        # Reject changes while inspecting the timeline, including a contributor
+        # commit, a review request or a maintainer pause. Never push to a PR.
+        pr = api(f"pulls/{number}")
+        if (not pr["mergeable"] or pr["locked"] or pr["assignees"]
+                or pr["requested_reviewers"] or pr["requested_teams"]
+                or pr["comments"] != len(comments)
+                or any(label["name"].lower() in {"blocked", "no-ai", "human-only", "do-not-merge"}
+                       for label in pr["labels"])):
+            continue
+        if decision(number, head) != STALE:
+            continue
+        print(f"#{number} {head[:10]}: {command.splitlines()[0]}")
+        if token:
+            post_command(number, command, token)
+            return
+        print("Read-only refresh preview")
+
+
 if __name__ == "__main__":
-    reconcile(os.environ.get("APPLY") == "true")
+    if os.environ.get("REFRESH_ONLY") == "true":
+        secret = os.environ.pop("REFRESH_TOKEN", "")
+        if os.environ.get("APPLY") == "true" and not secret:
+            raise RuntimeError("Missing DEPENDABOT_REFRESH_TOKEN")
+        refresh(secret if os.environ.get("APPLY") == "true" else None)
+    else:
+        reconcile(os.environ.get("APPLY") == "true")

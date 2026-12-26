@@ -73,3 +73,34 @@ jobs:
             "repos/ltwlf/json-diff-ts/contents/.github/maintenance/minor_merge.py?ref=$GITHUB_WORKFLOW_SHA" \
             > "$RUNNER_TEMP/minor_merge.py"
           python3 -I "$RUNNER_TEMP/minor_merge.py"
+
+  refresh:
+    needs: auto-merge
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.run_attempt == 1 && vars.DEPENDABOT_MINOR_AUTOMERGE != 'off' &&
+      vars.DEPENDABOT_REFRESH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Load the trusted refresh policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/ltwlf/json-diff-ts/contents/.github/maintenance/minor_merge.py?ref=$GITHUB_WORKFLOW_SHA" \
+            > "$RUNNER_TEMP/minor_merge.py"
+      - name: Request at most one signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFRESH_ONLY: 'true'
+          APPLY: ${{ github.event_name == 'schedule' }}
+          REFRESH_TOKEN: ${{ github.event_name == 'schedule' && secrets.DEPENDABOT_REFRESH_TOKEN || '' }}
+        run: python3 -I "$RUNNER_TEMP/minor_merge.py"

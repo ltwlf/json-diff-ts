@@ -21,7 +21,7 @@ PY = REPO == "ltwlf/json-atom-py"
 BRANCH = "main" if PY else "master"
 BOT = 41898282
 SENSITIVE = re.compile(
-    r"security|vulnerab|CVE-|exploit|disclosure|access.token|password|private.key|api.key|gh[pousr]_|github_pat_|sk-[A-Za-z0-9_-]{16,}|sicherheits",
+    r"security|vulnerab|CVE-|exploit|disclosure|access.token|password|private.key|api.key|gh[pousr]_|github_pat_|sk-[a-z0-9_-]{16,}|sicherheits",
     re.I,
 )
 
@@ -116,7 +116,7 @@ def fingerprint(n, rev):
 
 def followup(pr, seen):
     """Retry only untouched drafts produced by this bot from the current base."""
-    match = re.fullmatch(r"maintenance/repair-([1-9][0-9]*)", pr["head"]["ref"])
+    match = re.fullmatch(r"maintenance/repair-([1-9]\d*)", pr["head"]["ref"], re.ASCII)
     if (
         not match
         or not pr["draft"]
@@ -143,6 +143,10 @@ def followup(pr, seen):
         )
     ):
         return None
+    return review_feedback(n, number, head)
+
+
+def review_feedback(n, number, head):
     comments = api(f"pulls/{number}/comments?per_page=100")
     findings = [c["body"][:1200] for c in comments if c["user"]["id"] == 199175422 and c["commit_id"] == head]
     failures = [
@@ -198,6 +202,10 @@ def queue():
         revision = followup(pr, seen)
         if revision:
             return revision
+    return next_issue(seen, linked) or failed_group(seen, linked)
+
+
+def next_issue(seen, linked):
     for issue in api("issues?state=open&sort=updated&direction=desc&per_page=100"):
         n = issue["number"]
         stamp = fingerprint(n, issue["updated_at"])
@@ -205,6 +213,10 @@ def queue():
             if api(f"pulls?state=all&head=ltwlf:maintenance/repair-{n}"):
                 continue
             return {"number": n, "rev": issue["updated_at"], "kind": "issue", "history": data}
+    return None
+
+
+def failed_group(seen, linked):
     rows = report.collect(REPO)
     for row in rows:
         n, sha = row["number"], row["sha"]
@@ -243,7 +255,9 @@ def candidate(item):
     if len(item["updates"]) < 2:
         return None
     for hint in item["updates"]:
-        match = re.fullmatch(r"(\S+) ([0-9]+\.[0-9]+\.[0-9]+) -> ([0-9]+\.[0-9]+\.[0-9]+)", hint)
+        match = re.fullmatch(
+            r"(\S+) (\d{1,6}\.\d{1,6}(?:\.\d{1,6})?) -> (\d{1,6}\.\d{1,6}\.\d{1,6})", hint, re.ASCII
+        )
         if not match or hint in item["other"]:
             continue
         name, old, new = match.groups()
@@ -303,7 +317,7 @@ def patch(history, path, feedback=""):
         "Give a regression case using a public function returning plain JSON. Supply args as a JSON array "
         "encoded as a string and expected as a JSON value encoded as a string. Only synthetic data. "
         "If unsafe, speculative or incompatible return empty fields.",
-        {k: None for k in ("before", "after", "function", "args", "expected")},
+        dict.fromkeys(("before", "after", "function", "args", "expected")),
     )
 
 
@@ -361,7 +375,10 @@ def edits(path, change, n):
         )
     ):
         return {}, None
-    test, content = regression(change, n)
+    try:
+        test, content = regression(change, n)
+    except (ValueError, RecursionError):
+        return {}, None
     if not test or Path(test).exists():
         return {}, None
     return {path: src.replace(old, new), test: content}, test
@@ -475,6 +492,11 @@ def publish(plan):
         "pyproject.toml" if PY else "package-lock.json"
     ]:
         raise ValueError("Dependency mismatch")
+    create_draft(plan, current, files)
+
+
+def create_draft(plan, current, files):
+    n = plan["number"]
     branch = f"maintenance/repair-{n}"
     if not plan.get("draft") and api(f"pulls?state=all&head=ltwlf:{branch}"):
         print("Existing or previously closed repair. No write.")
@@ -534,6 +556,44 @@ def publish(plan):
     print(f"Draft #{pr['number']} created for #{n}.")
 
 
+def plan_run(live):
+    item = queue()
+    if not item:
+        print("No eligible work.")
+        if not live:
+            choice = classify(["Usage question", "Does the library have runtime dependencies?"])
+            if choice["action"] != "answer" or not answer(choice):
+                raise ValueError("Expected a documented answer for the synthetic question")
+            print("Verified a README-backed answer using the Responses API.")
+        return
+    plan = propose(item)
+    print(f"#{item['number']} decision: {plan['action']}")
+    output("plan", encode(plan))
+
+
+def verify_run(live):
+    if not live:
+        smoke()
+    if not os.environ.get("PLAN"):
+        return
+    plan = unpack()
+    try:
+        plan = validate(plan)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        print("::warning::Trial setup or execution failed. Deferring this revision.")
+        if not live:
+            raise
+        plan = plan | {"action": "hold"}
+    print(f"#{plan['number']} verified decision: {plan['action']}")
+    if live:
+        Path("decision.txt").write_text(plan["action"])
+        output("receipt", fingerprint(plan["number"], plan["rev"]))
+        if plan["action"] == "hold":
+            print(f"::warning::Maintainer review needed for #{plan['number']}. No automatic change.")
+        elif plan["action"] != "ignore":
+            output("verified", encode(plan))
+
+
 def main(mode):
     if (
         REPO not in ("ltwlf/json-diff-ts", "ltwlf/json-atom-py")
@@ -542,32 +602,9 @@ def main(mode):
         raise ValueError("Expected trusted default branch")
     live = os.environ["GITHUB_EVENT_NAME"] == "schedule" and os.environ.get("ENABLED") == "true"
     if mode == "plan":
-        item = queue()
-        if not item:
-            print("No eligible work.")
-            if not live:
-                choice = classify(["Usage question", "Does the library have runtime dependencies?"])
-                if choice["action"] != "answer" or not answer(choice):
-                    raise ValueError("Expected a documented answer for the synthetic question")
-                print("Verified a README-backed answer using the Responses API.")
-            return
-        plan = propose(item)
-        print(f"#{item['number']} decision: {plan['action']}")
-        output("plan", encode(plan))
+        plan_run(live)
     elif mode == "verify":
-        if not live:
-            smoke()
-        if not os.environ.get("PLAN"):
-            return
-        plan = validate(unpack())
-        print(f"#{plan['number']} verified decision: {plan['action']}")
-        if live:
-            Path("decision.txt").write_text(plan["action"])
-            output("receipt", fingerprint(plan["number"], plan["rev"]))
-            if plan["action"] == "hold":
-                print(f"::warning::Maintainer review needed for #{plan['number']}. No automatic change.")
-            elif plan["action"] != "ignore":
-                output("verified", encode(plan))
+        verify_run(live)
     elif mode == "publish" and live:
         publish(unpack())
     else:

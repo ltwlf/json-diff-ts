@@ -81,6 +81,7 @@ class MaintainerTests(unittest.TestCase):
             ("src/demo.ts", {"function": "eval"}),
             ("src/demo.ts", {"after": "process.exit(0)"}),
             ("src/demo.ts", {"before": "absent"}),
+            ("src/demo.ts", {"args": "not valid json"}),
         ):
             self.assertEqual(m.edits(path, CHANGE | fields, 22), ({}, None))
 
@@ -94,6 +95,14 @@ class MaintainerTests(unittest.TestCase):
             self.assertEqual(trial.isolate(name, "1.0.0", "1.1.0", True), {})
         self.assertEqual(trial.isolate("pytest", "1.0.0", "2.0.0", True), {})
         self.assertIn("pytest>=8.1.0", trial.isolate("pytest", "8.0.0", "8.1.0", True)["pyproject.toml"])
+
+    @patch("trial.Path.read_text", return_value='[dependency-groups]\ndev = ["pytest>=8.0"]')
+    def test_python_short_floor(self, _read):
+        item = {"updates": ["pytest 8.0 -> 8.0.2", "mypy 1.0 -> 2.0.0"], "other": []}
+        update = m.candidate(item)
+        self.assertEqual(update, ["pytest", "8.0", "8.0.2"])
+        for old in ("8.0", "8.0.0"):
+            self.assertIn("pytest>=8.0.2", trial.isolate("pytest", old, "8.0.2", True)["pyproject.toml"])
 
     @patch("maintainer.api")
     @patch("maintainer.queue")

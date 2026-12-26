@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+LOCK = "package-lock.json"
 NODE = "node:22-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298"
 PYTHON = "python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2"
 
@@ -70,24 +71,28 @@ def run(image_id, overlay, command):
     return subprocess.run(args, timeout=240, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode
 
 
+def prepare(root, py, files, defect):
+    for path in subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0"):
+        if not path or path.startswith(".") or Path(path).is_symlink():
+            continue
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, root / path)
+    if not py:
+        shutil.copytree(".interop/python/src", root / "interop/src")
+    if files:
+        for path, content in files.items():
+            (root / path).write_text(content)
+    if defect:
+        path, old, new = defect
+        (root / path).write_text((root / path).read_text().replace(old, new, 1))
+
+
 def check(files, test, py, defect=None):
     with tempfile.TemporaryDirectory() as work:
         root, overlay = Path(work) / "base", Path(work) / "changes"
         root.mkdir()
         overlay.mkdir()
-        for path in subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0"):
-            if not path or path.startswith(".") or Path(path).is_symlink():
-                continue
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, root / path)
-        if not py:
-            shutil.copytree(".interop/python/src", root / "interop/src")
-        if not test:
-            for path, content in files.items():
-                (root / path).write_text(content)
-        if defect:
-            path, old, new = defect
-            (root / path).write_text((root / path).read_text().replace(old, new, 1))
+        prepare(root, py, {} if test else files, defect)
         tag = image(root, py)
         if test:
             (overlay / "tests").mkdir()
@@ -105,9 +110,9 @@ def check(files, test, py, defect=None):
 
 
 def versions(value):
-    if not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", value):
+    if not re.fullmatch(r"\d{1,6}\.\d{1,6}(?:\.\d{1,6})?", value, re.ASCII):
         raise ValueError("stable releases only")
-    return tuple(map(int, value.split(".")))
+    return tuple(map(int, value.split("."))) + (0,) * (2 - value.count("."))
 
 
 def isolate(name, old, new, py):
@@ -121,17 +126,19 @@ def isolate(name, old, new, py):
 
         source = Path("pyproject.toml").read_text()
         spec = f"{name}>={old}"
+        if old.endswith(".0") and spec not in tomllib.loads(source)["dependency-groups"]["dev"]:
+            spec = f"{name}>={old[:-2]}"
         if spec not in tomllib.loads(source)["dependency-groups"]["dev"] or source.count(f'"{spec}"') != 1:
             return {}
         return {"pyproject.toml": source.replace(f'"{spec}"', f'"{name}>={new}"')}
     package = json.loads(Path("package.json").read_text())
-    lock = json.loads(Path("package-lock.json").read_text())
+    lock = json.loads(Path(LOCK).read_text())
     entry = "node_modules/" + name
     if name not in package["devDependencies"] or lock["packages"].get(entry, {}).get("version") != old:
         return {}
     with tempfile.TemporaryDirectory() as folder:
         Path(folder).chmod(0o755)
-        for path in ("package.json", "package-lock.json"):
+        for path in ("package.json", LOCK):
             shutil.copyfile(path, Path(folder) / path)
         command = [
             "docker",
@@ -141,11 +148,12 @@ def isolate(name, old, new, py):
             "--security-opt=no-new-privileges",
             "--user=10001:10001",
             "-e",
-            "HOME=/tmp",
+            "HOME=/scratch",
             "-v",
             f"{folder}:/input:ro",
             "-w",
-            "/tmp",
+            "/scratch",
+            "--tmpfs=/scratch:exec,size=512m,uid=10001,gid=10001,mode=0700",
             NODE,
             "sh",
             "-ec",
@@ -166,4 +174,4 @@ def isolate(name, old, new, py):
         return {}
     # Ignore incidental resolver churn outside the single verified package.
     lock["packages"][entry] = target
-    return {"package-lock.json": json.dumps(lock, ensure_ascii=False, indent=2) + "\n"}
+    return {LOCK: json.dumps(lock, ensure_ascii=False, indent=2) + "\n"}

@@ -40,3 +40,41 @@ entry must document a minor version increase. Unknown formats, mixed updates,
 outdated bases, review threads and failed or pending checks stay open. The
 workflow reads metadata only and rechecks the exact head before one conditional
 squash merge. Keep strict branch protection and required checks enabled.
+
+## Hosted maintainer
+
+The Hosted maintainer workflow runs every four hours on GitHub-hosted Linux
+runners. Enable MAINTENANCE_AI and HOSTED_MAINTAINER with the value true on
+the default branch. Set HOSTED_MAINTAINER to false to stop this workflow
+without stopping dependency triage. The repository must allow GitHub Actions
+to create pull requests. The publisher uses GITHUB_TOKEN only. GitHub may
+require a maintainer to start regular CI on Actions-created PRs.
+
+Manual dispatch previews only. With an empty queue it asks the Responses API
+a synthetic README question. It exercises a failing fixture, a corrected
+fixture and the full project suite in disposable containers. It never writes
+to branches, issues or PRs. Scheduled empty runs make no model call.
+
+Each run considers one task. It checks up to 100 recent open items and prefers
+follow-ups on untouched automation drafts, then issues and failed dependency
+groups. The model sees public issue text and comments, README, file names and,
+for repairs, one source file, project guidance and relevant previous bot
+review feedback. Two Responses calls maximum per run, storage disabled.
+Use no-ai or human-only to opt out. Sensitive keyword filtering is best effort.
+Keep private reports out of public issues.
+
+Replies use exact README evidence or a request for a minimal example.
+Repairs must include a JSON regression case and one source edit. The case
+must fail first and pass after the change. The runner installs tools before
+the trial. Candidate code runs offline without host writes, repository
+credentials, or workflow command output. Only a separate job can publish.
+It rechecks the current queue and base, creates a draft and references the
+source item. Up to two follow-up revisions can address failed build checks or
+Codex findings on the current draft. Human branches are never updated.
+
+For verified failing Dependabot groups, the runner can isolate a single
+compatible development tool bump on the default branch. It never checks out
+the PR. Major changes, workflow edits and incompatible cases remain manual.
+Check Actions warnings for deferred items. A 30-day artifact records a digest
+of the item revision and the decision, without conversation content.
+No approvals, merges, releases or issue closure are performed by this workflow.

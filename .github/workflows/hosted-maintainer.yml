@@ -1,0 +1,126 @@
+name: Hosted maintainer
+
+on:
+  schedule:
+    - cron: '43 */4 * * *'
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - '.github/maintenance/**'
+      - '.github/workflows/hosted-maintainer.yml'
+
+permissions: {}
+concurrency:
+  group: hosted-maintainer-${{ github.event_name == 'pull_request' && github.ref || 'default' }}
+  cancel-in-progress: false
+
+env:
+  ENABLED: ${{ vars.HOSTED_MAINTAINER }}
+
+jobs:
+  smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.repository == 'ltwlf/json-diff-ts'
+        with:
+          repository: ltwlf/json-atom-py
+          ref: 40ccd5520b08757c5a16453889a1e4dea263c0b0
+          path: .interop/python
+          persist-credentials: false
+      - name: Exercise the synthetic repair without secrets
+        run: python3 -B -c "import sys; sys.path.insert(0, '.github/maintenance'); import maintainer; maintainer.smoke()"
+
+  plan:
+    if: >-
+      (github.repository == 'ltwlf/json-diff-ts' || github.repository == 'ltwlf/json-atom-py') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.MAINTENANCE_AI == 'true' &&
+      (github.event_name == 'workflow_dispatch' || vars.HOSTED_MAINTAINER == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/maintenance
+      - name: Choose one task from the default branch
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINTENANCE_OPENAI_KEY: ${{ secrets.MAINTENANCE_OPENAI_KEY }}
+        run: python3 -I .github/maintenance/maintainer.py plan
+
+  verify:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.plan != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      verified: ${{ steps.trial.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.repository == 'ltwlf/json-diff-ts'
+        with:
+          repository: ltwlf/json-atom-py
+          ref: 40ccd5520b08757c5a16453889a1e4dea263c0b0
+          path: .interop/python
+          persist-credentials: false
+      - name: Validate proposal and test repairs offline
+        id: trial
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: python3 -I .github/maintenance/maintainer.py verify
+      - name: Remember deferred items without storing issue content
+        if: steps.trial.outputs.receipt != '' && steps.trial.outputs.verified == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.trial.outputs.receipt }}
+          path: decision.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    if: >-
+      github.event_name == 'schedule' && vars.HOSTED_MAINTAINER == 'true' &&
+      vars.MAINTENANCE_AI == 'true' && needs.verify.outputs.verified != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      statuses: read
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Recheck live state and post one answer or open a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.verify.outputs.verified }}
+        run: python3 -I .github/maintenance/maintainer.py publish

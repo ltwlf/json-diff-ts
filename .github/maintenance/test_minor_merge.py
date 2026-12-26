@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from minor_merge import BOT, REPO, candidate, decision, only_minors, reconcile, review_and_checks_clear
+from minor_merge import BOT, REPO, candidate, decision, routine_update, reconcile, review_and_checks_clear
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -11,6 +11,7 @@ PR = {
     "state": "open",
     "draft": False,
     "commits": 1,
+    "changed_files": 1,
     "user": {"id": BOT},
     "head": {"repo": {"id": 8}, "sha": HEAD, "ref": "dependabot/npm_and_yarn/example"},
     "base": {"repo": {"id": 8, "full_name": REPO}, "ref": "master"},
@@ -39,13 +40,14 @@ COMMIT = {
     "sha": HEAD,
     "author": {"id": BOT},
     "parents": [{"sha": BASE}],
+    "files": [{"filename": "package-lock.json", "status": "modified"}],
     "commit": {"message": MESSAGE, "verification": {"verified": True}},
 }
 
 
 class MergePolicy(unittest.TestCase):
     def test_group(self):
-        self.assertTrue(only_minors(MESSAGE))
+        self.assertTrue(routine_update(MESSAGE))
         for bad in (
             MESSAGE.replace("2.5.0", "3.0.0"),
             MESSAGE.replace("2.5.0", "2.0.2"),
@@ -56,7 +58,7 @@ class MergePolicy(unittest.TestCase):
             MESSAGE.replace("  dependency-version", "  unexpected: value\n  dependency-version"),
             MESSAGE.split("---")[0],
         ):
-            self.assertFalse(only_minors(bad))
+            self.assertFalse(routine_update(bad))
 
     def test_extra_update_sentence_holds_group(self):
         for extra in (
@@ -64,16 +66,16 @@ class MergePolicy(unittest.TestCase):
             "Updates `demo` from 1.0.0 to 1.0.1",
             "Bumps [demo](https://example.com) from 1.0.0 to 2.0.0.",
         ):
-            self.assertFalse(only_minors(extra + "\n" + MESSAGE))
+            self.assertFalse(routine_update(extra + "\n" + MESSAGE))
 
     def test_quoted_scoped_names(self):
         # Dependabot quotes scoped packages in its YAML trailer (51674a9).
         for quote in ('"', "'"):
             quoted = MESSAGE.replace("dependency-name: @org/lib", f"dependency-name: {quote}@org/lib{quote}")
-            self.assertTrue(only_minors(quoted))
-            self.assertFalse(only_minors(quoted.replace(f"@org/lib{quote}", "@org/lib")))
-            self.assertFalse(only_minors(quoted.replace(f"@org/lib{quote}", f"demo{quote}")))
-            self.assertFalse(only_minors(quoted.replace("`@org/lib`", "`@org/other`")))
+            self.assertTrue(routine_update(quoted))
+            self.assertFalse(routine_update(quoted.replace(f"@org/lib{quote}", "@org/lib")))
+            self.assertFalse(routine_update(quoted.replace(f"@org/lib{quote}", f"demo{quote}")))
+            self.assertFalse(routine_update(quoted.replace("`@org/lib`", "`@org/other`")))
 
     def test_single_signed_pair_without_type(self):
         text = """Bumps [demo](https://example.com) from 7.0.6 to 7.1.2.
@@ -86,12 +88,54 @@ updated-dependencies:
 ...
 
 Signed-off-by: dependabot[bot] <support@github.com>"""
-        self.assertTrue(only_minors(text))
-        self.assertFalse(only_minors(text.replace("7.0.6", "6.0.0")))
+        self.assertTrue(routine_update(text))
+        self.assertFalse(routine_update(text.replace("7.0.6", "6.0.0")))
+
+    def test_patch_and_mixed_records(self):
+        mixed = MESSAGE.replace("1.1.0", "1.0.2").replace("semver-minor", "semver-patch", 1)
+        self.assertTrue(routine_update(mixed))
+        for bad in ("1.0.0", "1.0.2-rc", "1.1.0", "2.0.0"):
+            self.assertFalse(routine_update(mixed.replace("1.0.2", bad)))
+        self.assertFalse(routine_update(mixed.replace("1.0.2", "1.0.3", 1)))
+        self.assertFalse(routine_update(mixed.replace("from 1.0.0", "from 1.0.3")))
+
+    @patch("minor_merge.api")
+    def test_refresh_once_after_second_check(self, api):
+        stale = PR | {"mergeable_state": "behind"}
+        api.side_effect = [[PR], stale, COMMIT, [[]], [[]], stale, COMMIT, {}]
+        reconcile(apply=True)
+        api.assert_called_with(
+            "issues/41/comments",
+            "--method",
+            "POST",
+            "-f",
+            f"body=@dependabot rebase\n\n<!-- npm-refresh:{HEAD} -->",
+        )
+
+    @patch("minor_merge.api")
+    def test_skip_pending_stale_preview_and_changed_heads(self, api):
+        stale = PR | {"mergeable_state": "behind"}
+        pending = {"user": {"id": 41898282}, "body": f"<!-- npm-refresh:{HEAD} -->"}
+        for apply, rest in (
+            (False, []),
+            (True, [[[], [pending]]]),
+            (True, [[[]], [[]], stale | {"commits": 2}]),
+        ):
+            api.reset_mock()
+            api.side_effect = [[PR], stale, COMMIT, *rest]
+            reconcile(apply=apply)
+            self.assertFalse(any("--method" in c.args for c in api.call_args_list))
+
+    @patch("minor_merge.api")
+    def test_reject_other_files_and_partial_diffs(self, api):
+        for change in ([], [{"filename": ".github/workflows/ci.yml", "status": "modified"}]):
+            api.side_effect = [PR, COMMIT | {"files": change}]
+            self.assertIn("diff", decision(41, HEAD))
 
     def test_scope(self):
         for changed in (
             {"draft": True},
+            {"head": PR["head"] | {"ref": "dependabot/github_actions/actions"}},
             {"user": {"id": 1}},
             {"state": "closed"},
             {"head": PR["head"] | {"repo": {"id": 2}}},

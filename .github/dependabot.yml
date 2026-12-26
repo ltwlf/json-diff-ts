@@ -8,8 +8,8 @@ updates:
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: monday
+      interval: "daily"
+    rebase-strategy: "auto"
     cooldown:
       default-days: 7
     groups:

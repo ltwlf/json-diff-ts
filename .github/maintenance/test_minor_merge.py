@@ -100,30 +100,14 @@ Signed-off-by: dependabot[bot] <support@github.com>"""
         self.assertFalse(routine_update(mixed.replace("from 1.0.0", "from 1.0.3")))
 
     @patch("minor_merge.api")
-    def test_refresh_once_after_second_check(self, api):
+    def test_stale_waits_for_dependabot_even_in_apply_mode(self, api):
         stale = PR | {"mergeable_state": "behind"}
-        api.side_effect = [[PR], stale, COMMIT, [[]], [[]], stale, COMMIT, {}]
-        reconcile(apply=True)
-        api.assert_called_with(
-            "issues/41/comments",
-            "--method",
-            "POST",
-            "-f",
-            f"body=@dependabot rebase\n\n<!-- npm-refresh:{HEAD} -->",
-        )
-
-    @patch("minor_merge.api")
-    def test_skip_pending_stale_preview_and_changed_heads(self, api):
-        stale = PR | {"mergeable_state": "behind"}
-        pending = {"user": {"id": 41898282}, "body": f"<!-- npm-refresh:{HEAD} -->"}
-        for apply, rest in (
-            (False, []),
-            (True, [[[], [pending]]]),
-            (True, [[[]], [[]], stale | {"commits": 2}]),
-        ):
+        for apply in (False, True):
             api.reset_mock()
-            api.side_effect = [[PR], stale, COMMIT, *rest]
-            reconcile(apply=apply)
+            api.side_effect = [[PR], stale, COMMIT]
+            with patch("builtins.print") as log:
+                reconcile(apply=apply)
+            self.assertIn("@dependabot rebase", log.call_args.args[0])
             self.assertFalse(any("--method" in c.args for c in api.call_args_list))
 
     @patch("minor_merge.api")

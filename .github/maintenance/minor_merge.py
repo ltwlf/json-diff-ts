@@ -109,12 +109,6 @@ def review_and_checks_clear(number, head):
 STALE = "waiting for a fresh signed Dependabot commit"
 
 
-def refresh_pending(number, head):
-    pages = api(f"issues/{number}/comments?per_page=100", "--paginate", "--slurp")
-    marker = f"<!-- npm-refresh:{head} -->"
-    return any(c["user"]["id"] == 41898282 and marker in c["body"] for page in pages for c in page)
-
-
 def decision(number, head):
     pr = api(f"pulls/{number}")
     if not candidate(pr) or pr["head"]["sha"] != head or pr["commits"] != 1:
@@ -150,15 +144,17 @@ def decision(number, head):
 
 
 def reconcile(apply=False):
-    refresh = None
     for pr in api("pulls?state=open&base=master&per_page=100"):
         if not candidate(pr):
             continue
         number, head = pr["number"], pr["head"]["sha"]
         reason = decision(number, head)
         print(f"#{number} {head[:10]}: {reason or 'eligible'}")
-        if apply and reason == STALE and refresh is None and not refresh_pending(number, head):
-            refresh = number, head
+        if reason == STALE:
+            print(
+                f"::warning::PR #{number} needs a new signed commit. If still behind after the "
+                "next npm check, a maintainer can comment @dependabot rebase on the PR."
+            )
         if apply and not reason and decision(number, head) is None:
             result = api(
                 f"pulls/{number}/merge", "--method", "PUT", "-f", f"sha={head}", "-f", "merge_method=squash"
@@ -167,15 +163,6 @@ def reconcile(apply=False):
                 raise RuntimeError(f"GitHub declined merge of #{number}")
             print(f"Merged #{number} at {result['sha']}")
             return
-
-    # Prefer merging a current PR. Let Dependabot produce a new signed commit
-    # and trigger normal PR CI. Never push a merge commit to a bot branch.
-    if refresh:
-        number, head = refresh
-        if not refresh_pending(number, head) and decision(number, head) == STALE:
-            body = f"@dependabot rebase\n\n<!-- npm-refresh:{head} -->"
-            api(f"issues/{number}/comments", "--method", "POST", "-f", f"body={body}")
-            print(f"Requested refresh of #{number} at {head[:10]}")
 
 
 if __name__ == "__main__":

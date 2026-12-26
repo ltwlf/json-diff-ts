@@ -40,10 +40,11 @@ entry must document a stable minor or patch increase matching the signed text.
 Only existing root npm manifests and locks may change. Workflow updates, unknown formats,
 outdated bases, review threads and failed or pending checks stay open. The
 workflow reads metadata only and rechecks the exact head before one conditional
-squash merge. If no PR merges it can instead request one Dependabot rebase
-for a verified stale npm head. A marker prevents repeat requests for that SHA.
-The new commit goes through normal CI and must qualify from scratch. If the
-command is ignored, inspect the marked PR and ask Dependabot manually.
+squash merge. Dependabot checks npm daily with automatic rebasing and a seven-day
+cooldown on new updates. This is not a guarantee of a fresh base. If a PR
+remains behind after a check (especially after 30 days), the Actions warning
+points a maintainer to the PR to comment `@dependabot rebase`. Only a new
+signed commit with passing CI can qualify. No user token is stored.
 Keep strict branch protection and required checks enabled.
 
 ## Hosted maintainer

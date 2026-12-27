@@ -73,6 +73,8 @@ def lineage(commits, p, cfg):
     ):
         return False
     expected = cfg.get("existing_drafts", {}).get(str(p["number"]))
+    app_id = os.environ.get("MAINTAINER_APP_BOT_ID", "")
+    prior = cfg.get("prior_actions_refreshes", {}).get(str(p["number"]))
     repairs = updates = 0
     for i, c in enumerate(commits):
         info = c["commit"]
@@ -94,15 +96,25 @@ def lineage(commits, p, cfg):
                     return False
             elif author != ACTIONS:
                 return False
-        elif (
-            author != ACTIONS
-            or not parents
-            or parents[0]["sha"] != commits[i - 1]["sha"]
-        ):
+        elif not parents or parents[0]["sha"] != commits[i - 1]["sha"]:
             return False
         elif len(parents) == 1 and info["message"].splitlines()[0] == FIX:
+            if author != ACTIONS:
+                return False
             repairs += 1
         elif len(parents) == 2 and info["message"].startswith("Merge "):
+            if author != ACTIONS:
+                if (
+                    not isinstance(author, int)
+                    or str(author) != app_id
+                    or c["author"].get("type") != "Bot"
+                ):
+                    return False
+                # A reviewed pilot may migrate exactly one prior Actions refresh.
+                if updates == 1 and expected and i == 2 and commits[1]["sha"] == prior:
+                    if commits[1]["author"]["id"] != ACTIONS:
+                        return False
+                    continue
             updates += 1
         else:
             return False

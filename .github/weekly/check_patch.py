@@ -125,7 +125,7 @@ def verify(base, files, suite):
         source = folder / "base"
         source.mkdir()
         with subprocess.Popen(
-            ["git", "archive", base]
+            ["git", "--no-replace-objects", "archive", base]
             + (["scripts/untranslated.py"] if suite == "stdlib" else []),
             stdout=subprocess.PIPE,
         ) as archive:

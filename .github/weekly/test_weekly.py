@@ -365,10 +365,10 @@ class ProtocolCases(unittest.TestCase):
     def test_dispatch_and_history(self, api):
         task = "repair protocol " + "c" * 40 + " case unicode-replace"
         with patch.dict(os.environ, PROTOCOL_TASK=task):
-            api.side_effect = [{"sha": "base"}, [], []] * 2
+            api.side_effect = [{"sha": "base"}, [], []] * 2 + [[]]
             self.assertEqual(choose.assignment(CONF), task)
-            self.assertIsNone(
-                choose.assignment(CONF, {choose.task_key(task): "reserved"})
+            self.assertEqual(
+                choose.assignment(CONF, {choose.task_key(task): "reserved"}), "feature counter"
             )
         with self.assertRaises(ValueError):
             choose.task_key(task + "\nother")

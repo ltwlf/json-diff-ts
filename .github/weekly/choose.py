@@ -316,7 +316,8 @@ def assignment(config, seen=None):
     if protocol:
         if not protocol.startswith("repair protocol "):
             raise ValueError("Invalid protocol task")
-        return protocol if task_key(protocol) not in seen else None
+        if task_key(protocol) not in seen:
+            return protocol
     failed = failed_update(
         pulls, repo, branch, native=config["suite"] == "native", seen=seen
     )

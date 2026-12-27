@@ -10,6 +10,7 @@ import {
   squashAtoms,
 } from '../src/atomHelpers';
 import { diffAtom, applyAtom, IJsonAtom, IAtomOperation } from '../src/jsonAtom';
+import { affectedPaths } from '../src/index';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,35 @@ function makeAtom(
 ): IJsonAtom {
   return { format: 'json-atom', version: 1, operations, ...extras };
 }
+
+describe('affectedPaths', () => {
+  it('returns unique destination and source paths in first-seen order', () => {
+    const atom = makeAtom([
+      { op: 'add', path: '$.added', value: 1 },
+      { op: 'move', path: '$.moved', from: '$.source' },
+      { op: 'copy', path: '$.copied', from: '$.added' },
+      { op: 'remove', path: '$.source' },
+      { op: 'replace', path: '$', value: {}, from: '$.ignored' },
+      { op: 'copy', path: '$.source', from: '$.other' },
+      { op: 'move', path: '$.same', from: '$.same' },
+    ], { x_metadata: { tag: 'test' } });
+    const original = deepClone(atom);
+
+    expect(affectedPaths(atom)).toEqual([
+      '$.added', '$.moved', '$.source', '$.copied', '$', '$.other', '$.same',
+    ]);
+    expect(atom).toEqual(original);
+  });
+
+  it('returns a fresh empty array for an empty atom', () => {
+    const atom = makeAtom([]);
+    const paths = affectedPaths(atom);
+    expect(paths).toEqual([]);
+    paths.push('$.unrelated');
+    expect(affectedPaths(atom)).toEqual([]);
+    expect(atom.operations).toEqual([]);
+  });
+});
 
 // ─── operationSpecDict ─────────────────────────────────────────────────────
 

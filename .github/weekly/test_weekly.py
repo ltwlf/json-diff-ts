@@ -360,6 +360,27 @@ class Selection(unittest.TestCase):
 
 
 class ProtocolCases(unittest.TestCase):
+    @patch("choose.api")
+    def test_closed_protocol_draft(self, api):
+        revision = "a" * 40
+        head = BOT_PR["head"] | dict(ref="weekly/task")
+        proposal = BOT_PR | dict(
+            head=head,
+            title="[weekly] Protocol " + revision,
+            state="closed",
+            user={"id": choose.ACTIONS},
+        )
+        api.return_value = [proposal]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertIn("protocol-" + revision, seen)
+        api.return_value = [
+            proposal | dict(head=head | dict(repo={"full_name": "another/fork"}))
+        ]
+        seen = {}
+        choose.proposals(CONF, seen)
+        self.assertEqual(seen, {})
+
     @patch.dict(os.environ, GITHUB_SHA="base")
     @patch("choose.api")
     def test_dispatch_and_history(self, api):
@@ -368,7 +389,8 @@ class ProtocolCases(unittest.TestCase):
             api.side_effect = [{"sha": "base"}, [], []] * 2 + [[]]
             self.assertEqual(choose.assignment(CONF), task)
             self.assertEqual(
-                choose.assignment(CONF, {choose.task_key(task): "reserved"}), "feature counter"
+                choose.assignment(CONF, {choose.task_key(task): "reserved"}),
+                "feature counter",
             )
         with self.assertRaises(ValueError):
             choose.task_key(task + "\nother")

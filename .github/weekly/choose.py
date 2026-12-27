@@ -174,6 +174,12 @@ def proposals(config, seen):
                     record(task_key("feature " + key), result, merged)
             if not agent:
                 continue
+            # A trusted local proposal can retire its protocol revision even
+            # after the short-lived attempt marker expires.
+            for revision in re.findall(
+                r"(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])", pr["title"].lower()
+            ):
+                record("protocol-" + revision, result, merged)
             # Non-closing references such as "Refs #4" and local issue URLs
             # survive closure even when no attempt artifact remains.
             repo = re.escape(config["repo"].lower())

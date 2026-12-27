@@ -28,7 +28,7 @@ SUITES = {
     "ui": (
         NODE,
         "apt-get update && apt-get install -y --no-install-recommends git && npm install -g pnpm@10.23.0 && pnpm install --frozen-lockfile --ignore-scripts",
-        "git init -q && git add . && pnpm test && pnpm pack:check",
+        "git init -q && git add . && node scripts/check-sensitive-terms.mjs --staged && pnpm test && pnpm pack:check",
     ),
     "stdlib": (
         PYTHON,

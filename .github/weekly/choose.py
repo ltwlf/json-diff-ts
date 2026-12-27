@@ -71,11 +71,16 @@ def available(item):
 # interpolate issue titles, branch names, PR bodies or failure text into a job.
 MARKER = "weekly-attempt-"
 KEY = re.compile(
-    r"(?:feature-[a-z0-9-]{3,48}|issue-[1-9][0-9]*|repair-[1-9][0-9]*-[0-9a-f]{40})"
+    r"(?:protocol-[a-f0-9]{40}|feature-[a-z0-9-]{3,48}|issue-[1-9][0-9]*|repair-[1-9][0-9]*-[0-9a-f]{40})"
 )
 
 
 def task_key(task):
+    protocol = re.fullmatch(
+        r"repair protocol ([a-f0-9]{40}) case [a-z0-9][a-z0-9-]{0,62}", task
+    )
+    if protocol:
+        return "protocol-" + protocol[1]
     match = re.fullmatch(
         r"repair compatibility for Dependabot PR #([0-9]+) at ([a-f0-9]{40})", task
     )
@@ -307,6 +312,11 @@ def assignment(config, seen=None):
         for p in pulls
     ):
         return None
+    protocol = os.environ.get("PROTOCOL_TASK")
+    if protocol:
+        if not protocol.startswith("repair protocol "):
+            raise ValueError("Invalid protocol task")
+        return protocol if task_key(protocol) not in seen else None
     failed = failed_update(
         pulls, repo, branch, native=config["suite"] == "native", seen=seen
     )
@@ -339,6 +349,8 @@ def main():
     active = (
         conf["suite"] != "native"
         and os.environ.get("ENABLED") == "true"
+        and os.environ.get("CREDIT_STATUS") == "under_budget"
+        and os.environ.get("CREDIT_EXCEEDED") == "false"
         and os.environ["GITHUB_EVENT_NAME"] == "schedule"
         and os.environ["GITHUB_RUN_ATTEMPT"] == "1"
         and bool(task)

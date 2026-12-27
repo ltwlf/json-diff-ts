@@ -40,7 +40,7 @@ SUITES = {
 
 def git(*args):
     return subprocess.check_output(
-        ["git", "-c", "core.fsmonitor=false", *args], timeout=45
+        ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *args], timeout=45
     )
 
 
@@ -116,6 +116,10 @@ def verify(base, files, suite):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
             dest.chmod(0o755 if executable else 0o644)
+        if os.environ.get("SUBJECT", "").startswith("repair protocol "):
+            data = Path(__file__).with_name("protocol.json").read_bytes()
+            (overlay / "protocol.json").write_bytes(data)
+            command += " && node .github/weekly/conformance.mjs --require < /candidate/protocol.json"
         # Only the trusted revision is available while fetching dependencies.
         recipe = f"FROM {image}\nWORKDIR /app\nCOPY . .\nRUN {setup}\n"
         source = folder / "base"
@@ -196,7 +200,9 @@ def bind_bundle(root, base, head):
 
         def indexed(*args):
             return subprocess.check_output(
-                ["git", "-c", "core.fsmonitor=false", *args], env=env, timeout=45
+                ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", *args],
+                env=env,
+                timeout=45,
             )
 
         indexed("read-tree", base)

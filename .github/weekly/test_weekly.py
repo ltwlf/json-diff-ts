@@ -181,6 +181,8 @@ class Selection(unittest.TestCase):
                     GITHUB_OUTPUT=str(out),
                     RUNNER_TEMP=folder,
                     ENABLED=enabled,
+                    CREDIT_STATUS="under_budget",
+                    CREDIT_EXCEEDED="false",
                     GITHUB_EVENT_NAME=event,
                     GITHUB_RUN_ATTEMPT=attempt,
                 ):
@@ -355,3 +357,18 @@ class Selection(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             choose.task_key("feature other\nextra")
+
+
+class ProtocolCases(unittest.TestCase):
+    @patch.dict(os.environ, GITHUB_SHA="base")
+    @patch("choose.api")
+    def test_dispatch_and_history(self, api):
+        task = "repair protocol " + "c" * 40 + " case unicode-replace"
+        with patch.dict(os.environ, PROTOCOL_TASK=task):
+            api.side_effect = [{"sha": "base"}, [], []] * 2
+            self.assertEqual(choose.assignment(CONF), task)
+            self.assertIsNone(
+                choose.assignment(CONF, {choose.task_key(task): "reserved"})
+            )
+        with self.assertRaises(ValueError):
+            choose.task_key(task + "\nother")

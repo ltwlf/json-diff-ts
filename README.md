@@ -78,6 +78,23 @@ Path selection controls what is compared. Whole-object operations still carry th
 | `squashAtoms(source, atoms, options?)` | Combine a sequence into one diff. |
 | `atomMap`, `atomStamp`, `atomGroupBy` | Transform, annotate, or group operations. |
 | `atomSpecDict`, `atomExtensions`, `operationSpecDict`, `operationExtensions`, `leafProperty` | Inspect spec fields, extensions, and paths. |
+| `affectedPaths(atom)` | List unique paths in first-seen order without changing the atom. |
+
+For a move or copy, `affectedPaths` visits the destination before the source. It keeps the original path strings and skips duplicates.
+
+```ts
+import { affectedPaths } from 'json-diff-ts';
+
+const paths = affectedPaths({
+  format: 'json-atom',
+  version: 1,
+  operations: [
+    { op: 'copy', path: '$.backup', from: '$.name' },
+    { op: 'remove', path: '$.name' },
+  ],
+});
+// ['$.backup', '$.name']
+```
 
 ## Python and specification
 

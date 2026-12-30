@@ -1,4 +1,4 @@
-import { diff, atomizeChangeset, unatomizeChangeset, applyChangeset } from '../src/jsonDiff';
+import { diff, atomizeChangeset, unatomizeChangeset, applyChangeset, revertChangeset } from '../src/jsonDiff';
 
 describe('unatomizeChangeset', () => {
 
@@ -68,5 +68,16 @@ describe('unatomizeChangeset', () => {
     done();
   });
 
+  test.each([
+    ['a nested array', { a: [1, 2, 3] }, { a: [1] }],
+    ['a root array', ['a', 'b', 'c'], ['a']],
+    ['arrays in an array', [[1, 2], [3, 4, 5]], [[], [3]]],
+    ['a replaced element and removed elements', { a: [1, 2, 3, 4] }, { a: [{ b: 1 }, 2] }],
+    ['more than ten elements', { a: Array.from({ length: 12 }, (_, i) => i) }, { a: [] }]
+  ])('removes several elements of %s', (_name, before, after) => {
+    const changes = unatomizeChangeset(atomizeChangeset(diff(before, after)));
 
+    expect(applyChangeset(structuredClone(before), changes)).toEqual(after);
+    expect(revertChangeset(structuredClone(after), changes)).toEqual(before);
+  });
 });

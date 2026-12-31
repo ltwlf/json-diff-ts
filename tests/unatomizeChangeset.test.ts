@@ -1,4 +1,4 @@
-import { diff, atomizeChangeset, unatomizeChangeset, applyChangeset, revertChangeset } from '../src/jsonDiff';
+import { diff, atomizeChangeset, unatomizeChangeset, applyChangeset, revertChangeset, Operation } from '../src/jsonDiff';
 
 describe('unatomizeChangeset', () => {
 
@@ -79,5 +79,31 @@ describe('unatomizeChangeset', () => {
 
     expect(applyChangeset(structuredClone(before), changes)).toEqual(after);
     expect(revertChangeset(structuredClone(after), changes)).toEqual(before);
+  });
+
+  test('orders removals when equivalent paths use different property notation', () => {
+    const before = { a: ['x', 'y', 'z'] };
+    const after = { a: ['x'] };
+    const [first, second] = atomizeChangeset(diff(before, after));
+    const changes = unatomizeChangeset([first, { ...second, path: "$['a'][2]" }]);
+
+    expect(applyChangeset(structuredClone(before), changes)).toEqual(after);
+    expect(revertChangeset(structuredClone(after), changes)).toEqual(before);
+  });
+
+  test('orders a removal batch larger than the JavaScript function argument limit', () => {
+    const count = 150_000;
+    const atoms = Array.from({ length: count }, (_, index) => ({
+      key: String(index),
+      path: `$.a[${index}]`,
+      type: Operation.REMOVE,
+      value: index,
+      valueType: 'Number'
+    }));
+    const changes = unatomizeChangeset(atoms);
+
+    expect(changes).toHaveLength(count);
+    expect(changes[0].changes?.[0]?.key).toBe(String(count - 1));
+    expect(changes.at(-1)?.changes?.[0]?.key).toBe('0');
   });
 });

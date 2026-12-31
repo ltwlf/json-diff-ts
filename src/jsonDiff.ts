@@ -1,4 +1,4 @@
-import { atomicPathToAtomPath, parseAtomPath } from './atomPath.js';
+import { atomicPathToAtomPath, parseAtomPath, type AtomPathSegment } from './atomPath.js';
 import { arrayDifference as difference, arrayIntersection as intersection, keyBy, FunctionKey } from './helpers.js';
 
 type EmbeddedObjKeysType = Record<string, string | FunctionKey>;
@@ -221,6 +221,33 @@ const handleArray = (obj: Changeset | IChange[], path: string, embeddedKey?: str
   return obj.reduce((memo, change) => [...memo, ...atomizeChangeset(change, path, embeddedKey, embeddedKeyIsPath)], [] as IAtomicChange[]);
 };
 
+type ParsedAtomicChange = { change: IAtomicChange; canonicalPath: string; segments: AtomPathSegment[] };
+
+/** Atomic changes address the original array indices; remove consecutive siblings from the end. */
+const orderIndexRemoves = (changes: ParsedAtomicChange[]): ParsedAtomicChange[] => {
+  const indexOf = ({ change, segments }: ParsedAtomicChange) => {
+    const last = segments.at(-1);
+    return change.type === Operation.REMOVE && last?.type === 'index' ? last.index : undefined;
+  };
+  const parentOf = ({ canonicalPath }: ParsedAtomicChange) => canonicalPath.slice(0, canonicalPath.lastIndexOf('['));
+
+  const result = [...changes];
+  let start = 0;
+  while (start < result.length) {
+    let end = start + 1;
+    if (indexOf(result[start]) !== undefined) {
+      const parent = parentOf(result[start]);
+      while (end < result.length && indexOf(result[end]) !== undefined && parentOf(result[end]) === parent) end++;
+      const siblings = result.slice(start, end).sort((a, b) => indexOf(b)! - indexOf(a)!);
+      siblings.forEach((sibling, index) => {
+        result[start + index] = sibling;
+      });
+    }
+    start = end;
+  }
+  return result;
+};
+
 /**
  * Transforms an atomized changeset into a nested changeset.
  *
@@ -235,9 +262,12 @@ const handleArray = (obj: Changeset | IChange[], path: string, embeddedKey?: str
  * Finally, it pushes the unflattened change object into the changes array.
  */
 const unatomizeChangeset = (changes: IAtomicChange | IAtomicChange[]): Changeset => {
-  return (Array.isArray(changes) ? changes : [changes]).map((change) => {
-    const segments = parseAtomPath(atomicPathToAtomPath(change.path)).slice(1);
+  const parsed = (Array.isArray(changes) ? changes : [changes]).map((change) => {
+    const canonicalPath = atomicPathToAtomPath(change.path);
+    return { change, canonicalPath, segments: parseAtomPath(canonicalPath).slice(1) };
+  });
 
+  return orderIndexRemoves(parsed).map(({ change, segments }) => {
     const buildChange = (key: string, offset: number): IChange => {
       const segment = segments[offset];
       if (!segment) {

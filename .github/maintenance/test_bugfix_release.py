@@ -88,7 +88,7 @@ class ReleaseTests(unittest.TestCase):
     def test_resume_requires_bot_merge_and_unfinished_release(self, has_comment, git, view):
         git.return_value = f"{FIX['commit']}\0Codex-Auto-Fix: #459 {HEAD}\0".encode()
         record = {"state": "MERGED", "headRefOid": HEAD, "mergeCommit": {"oid": FIX["commit"]},
-                  "mergedBy": {"login": release.BOT}}
+                  "mergedBy": {"login": release.CLI_BOT}}
         view.return_value = record
         has_comment.return_value = False
         self.assertEqual(release.work_to_resume(), FIX)

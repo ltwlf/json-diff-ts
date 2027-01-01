@@ -18,6 +18,7 @@ import trial
 
 REPO = "ltwlf/json-diff-ts"
 BOT = "github-actions[bot]"
+CLI_BOT = "app/github-actions"
 SHA = r"[0-9a-f]{40}"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 FIX = re.compile(rf"^Codex-Auto-Fix: #(\d+) ({SHA})$", re.M)
@@ -133,7 +134,7 @@ def work_to_resume():
         if (
             pr["state"] != "MERGED" or pr["headRefOid"] != match[2]
             or (pr["mergeCommit"] or {}).get("oid") != commit.strip()
-            or (pr["mergedBy"] or {}).get("login") != BOT
+            or (pr["mergedBy"] or {}).get("login") not in {BOT, CLI_BOT}
         ):
             continue
         if not has_comment(number, f"<!-- codex-auto-release:{commit.strip()} -->"):
@@ -313,6 +314,28 @@ def comment(number, message, marker):
         api(f"issues/{number}/comments", "POST", {"body": f"{message}\n\n{marker}"})
 
 
+def linked_issues(number):
+    query = """
+    query($number: Int!) {
+      repository(owner: "ltwlf", name: "json-diff-ts") {
+        pullRequest(number: $number) {
+          closingIssuesReferences(first: 50) {
+            nodes { number repository { nameWithOwner } }
+            pageInfo { hasNextPage }
+          }
+        }
+      }
+    }
+    """
+    response = json.loads(command(
+        "gh", "api", "graphql", "-f", f"query={query}", "-F", f"number={number}"
+    ))
+    links = response["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+    if links["pageInfo"]["hasNextPage"]:
+        raise RuntimeError(f"PR #{number} has too many linked issues")
+    return [i["number"] for i in links["nodes"] if i["repository"]["nameWithOwner"] == REPO]
+
+
 def approve_runs(pr):
     head = pr["head"]["sha"]
     for run in pending_runs(head):
@@ -457,11 +480,7 @@ def finalize(fix, version, commit, latest):
             "body": f"Patch release for #{number}. Thanks to @{login} for the fix.",
         })
     # Confirm the reference is an issue in this repo. GitHub may have closed it when the PR merged.
-    links = view(number, "closingIssuesReferences")["closingIssuesReferences"]
-    for linked in links:
-        if (linked.get("repository") or {}).get("nameWithOwner") != REPO:
-            continue
-        issue_number = linked["number"]
+    for issue_number in linked_issues(number):
         issue = api(f"issues/{issue_number}")
         if "pull_request" in issue or issue["locked"] or maintainer.reserved(issue):
             continue

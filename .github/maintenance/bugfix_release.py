@@ -19,6 +19,7 @@ import trial
 REPO = "ltwlf/json-diff-ts"
 BOT = "github-actions[bot]"
 CLI_BOT = "app/github-actions"
+OWNER = 965766  # ltwlf
 SHA = r"[0-9a-f]{40}"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 FIX = re.compile(rf"^Codex-Auto-Fix: #(\d+) ({SHA})$", re.M)
@@ -73,6 +74,20 @@ def selected(pr):
         and pr["head"]["repo"] is not None and pr["user"]["type"] == "User"
         and not maintainer.reserved(pr)
     )
+
+
+def owner_approved(pr):
+    if pr["user"]["id"] == OWNER and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]:
+        return True
+    pages = json.loads(command(
+        "gh", "api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{pr['number']}/reviews?per_page=100"
+    ))
+    for review in reversed([review for page in pages for review in page]):
+        if (review.get("user") or {}).get("id") != OWNER:
+            continue
+        if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            return review["state"] == "APPROVED" and review["commit_id"] == pr["head"]["sha"]
+    return False
 
 
 def allowed_path(name):
@@ -162,6 +177,9 @@ def plan():
         pr = api(f"pulls/{number}")
         head = pr["head"]["sha"]
         if not selected(pr) or pr["base"]["sha"] != os.environ["GITHUB_SHA"]:
+            continue
+        if not owner_approved(pr):
+            print(f"#{number}: waiting for the repository owner's review of {head[:12]}")
             continue
         waiting_for_approval = pr["mergeable_state"] == "blocked" and pending_runs(head)
         if not waiting_for_approval and (
@@ -351,13 +369,15 @@ def approve_runs(pr):
         print(f"Approved {run['path']} for PR #{pr['number']} at {head[:12]}")
 
 
-def merge(pr, title, message):
+def merge(pr, title, message, *, require_owner_review=False):
     head = pr["head"]["sha"]
     if (
         pr["state"] != "open" or pr["mergeable_state"] != "clean"
         or not minor_merge.review_and_checks_clear(pr["number"], head)
         or pr["base"]["sha"] != master()
     ):
+        return None
+    if require_owner_review and not owner_approved(pr):
         return None
     result = api(f"pulls/{pr['number']}/merge", "PUT", {
         "sha": head, "merge_method": "squash", "commit_title": title, "commit_message": message,
@@ -590,11 +610,14 @@ def apply():
     if type(number) is not int or number < 1 or not re.fullmatch(SHA, head) or base != master():
         return
     pr = api(f"pulls/{number}")
-    if not selected(pr) or pr["head"]["sha"] != head or pr["base"]["sha"] != base or not files_for_review(pr):
+    if (
+        not selected(pr) or pr["head"]["sha"] != head or pr["base"]["sha"] != base
+        or not files_for_review(pr) or not owner_approved(pr)
+    ):
         return
     approve_runs(pr)
     title = " ".join(pr["title"].split())[:110]
-    commit = merge(pr, f"{title} (#{number})", f"Codex-Auto-Fix: #{number} {head}")
+    commit = merge(pr, f"{title} (#{number})", f"Codex-Auto-Fix: #{number} {head}", require_owner_review=True)
     if commit:
         print(f"Bugfix #{number} merged at {commit}")
         reconcile_release({"number": number, "commit": commit})

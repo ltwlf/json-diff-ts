@@ -104,6 +104,10 @@ def issue_data(issue):
         or issue["comments"] > 15
     ):
         return None
+    if REPO == "ltwlf/json-diff-ts" and any(
+        label["name"].lower() in {"enhancement", "feature", "feature-approved"} for label in issue["labels"]
+    ):
+        return None
     n = issue["number"]
     replies = api(f"issues/{n}/comments?per_page=100") if issue["comments"] else []
     if len(replies) != issue["comments"] or (replies and replies[-1]["user"]["id"] != issue["user"]["id"]):

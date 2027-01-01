@@ -108,6 +108,11 @@ bugfixes from the repository and from forks. The diff may contain library
 TypeScript, tests and README changes. A manually dispatched run defaults to a
 read-only replay of #459. Enable its `apply` input to process the live queue.
 
+External PRs enter this workflow after `ltwlf` submits an **Approve** review
+for the current PR head in GitHub. A new head requires a new review. The workflow
+checks the owner's review again immediately before merging. Existing CI and
+branch protection still apply.
+
 The workflow builds an independent JSON regression from public library calls.
 It requires the expected mismatch on the trusted base and success with the
 candidate source in an offline container. The apply job rechecks the head,
@@ -120,3 +125,8 @@ the workflow writes the GitHub release and replies or resolves linked issues.
 GitHub may close a linked issue as part of the merge. The workflow resumes from
 bot-authored merge and release records if a run is interrupted. Set
 `BUGFIX_RELEASE=false` to pause it. Failed runs are visible in Actions.
+
+GitHub feature requests enter the weekly draft queue once `ltwlf` applies
+`feature-approved` to the issue. The chooser checks the last label event and
+the issue's current update time. Reapply the label after the issue changes to
+approve the revised request.

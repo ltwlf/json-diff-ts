@@ -8,6 +8,10 @@ from pathlib import Path
 
 BOT = 49699333
 ACTIONS = 41898282
+JSON_DIFF_OWNER = 965766  # ltwlf
+FEATURE_APPROVAL = "feature-approved"
+FEATURE_LABELS = {"enhancement", "feature", FEATURE_APPROVAL}
+FEATURE_TITLE = re.compile(r"\b(feature request|enhancement|funktionswunsch|feature[- ]vorschlag)\b", re.I)
 ASSOCIATES = {"OWNER", "MEMBER", "COLLABORATOR"}
 STOP = {
     "human-only",
@@ -191,7 +195,29 @@ def proposals(config, seen):
     raise RuntimeError("Incomplete proposal history")
 
 
-def choose_issue(issues, pulls, seen=()):
+def owner_feature_approval(issue):
+    if not any(label["name"].lower() == FEATURE_APPROVAL for label in issue["labels"]):
+        return False
+    latest = None
+    for page in range(1, 11):
+        events = api(f"issues/{int(issue['number'])}/events?per_page=100&page={page}")
+        for event in events:
+            if event["event"] not in {"labeled", "unlabeled"}:
+                continue
+            if (event.get("label") or {}).get("name", "").lower() != FEATURE_APPROVAL:
+                continue
+            if latest is None or (event["created_at"], event["id"]) > (latest["created_at"], latest["id"]):
+                latest = event
+        if len(events) < 100:
+            return (
+                latest is not None and latest["event"] == "labeled"
+                and (latest.get("actor") or {}).get("id") == JSON_DIFF_OWNER
+                and issue["updated_at"] <= latest["created_at"]
+            )
+    return False
+
+
+def choose_issue(issues, pulls, seen=(), *, approve_feature=None):
     referenced = {
         ref
         for pr in pulls
@@ -204,7 +230,6 @@ def choose_issue(issues, pulls, seen=()):
         if (
             "pull_request" in issue
             or not available(issue)
-            or issue["comments"]
             or issue["user"]["type"] != "User"
         ):
             continue
@@ -215,6 +240,12 @@ def choose_issue(issues, pulls, seen=()):
         if str(n) in referenced or f"issue-{n}" in seen:
             continue
         labels = {label["name"].lower() for label in issue["labels"]}
+        if approve_feature and (labels & FEATURE_LABELS or FEATURE_TITLE.search(issue["title"])):
+            if approve_feature(issue):
+                candidates.append((2, n, "feature"))
+            continue
+        if issue["comments"]:
+            continue
         if not (
             issue["author_association"] in ASSOCIATES or labels & {"bug", "question"}
         ):
@@ -331,7 +362,8 @@ def assignment(config, seen=None):
         return failed
     if config["issues"]:
         item = choose_issue(
-            api("issues?state=open&sort=updated&per_page=100"), pulls, seen
+            api("issues?state=open&sort=updated&per_page=100"), pulls, seen,
+            approve_feature=owner_feature_approval if repo == "ltwlf/json-diff-ts" else None,
         )
         if item:
             return item

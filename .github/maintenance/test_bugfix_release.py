@@ -41,6 +41,24 @@ class RegressionTests(unittest.TestCase):
 
 
 class ReleaseTests(unittest.TestCase):
+    @patch.object(release, "command")
+    def test_external_approval_must_be_the_owners_current_review(self, command):
+        pr = {"number": 459, "user": {"id": 12}, "head": {"sha": HEAD, "repo": {"id": 2}},
+              "base": {"repo": {"id": 1}}}
+        approval = {"state": "APPROVED", "commit_id": HEAD, "user": {"id": release.OWNER}}
+        for reviews, expected in (
+            ([approval], True),
+            ([dict(approval, user={"id": 12})], False),
+            ([dict(approval, commit_id=BASE)], False),
+            ([approval, dict(approval, state="CHANGES_REQUESTED")], False),
+            ([approval, dict(approval, state="COMMENTED")], True),
+            ([dict(approval, state="DISMISSED")], False),
+        ):
+            command.return_value = json.dumps([reviews]).encode()
+            self.assertEqual(release.owner_approved(pr), expected)
+        self.assertTrue(release.owner_approved(dict(pr, user={"id": release.OWNER},
+                                                    head={"sha": HEAD, "repo": {"id": 1}})))
+
     @patch.object(release, "contents")
     def test_bump_updates_only_own_manifest_versions(self, contents):
         package = {"name": "json-diff-ts", "version": "5.2.1", "dependencies": {"other": "5.2.1"}}

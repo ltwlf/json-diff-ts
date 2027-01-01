@@ -41,6 +41,24 @@ CONF = dict(
 
 
 class Selection(unittest.TestCase):
+    @patch("choose.api")
+    def test_json_diff_features_require_current_owner_label_even_for_external_reporters(self, api):
+        issue = ITEM | dict(author_association="NONE", comments=2)
+        choose_feature = lambda value: choose.choose_issue([value], [], approve_feature=choose.owner_feature_approval)
+        self.assertIsNone(choose_feature(issue))
+        self.assertIsNone(choose_feature(issue | dict(title="Feature request for broken UI", labels=[{"name": "bug"}])))
+        api.assert_not_called()
+        issue = issue | dict(labels=[{"name": choose.FEATURE_APPROVAL}])
+        label = dict(id=14, event="labeled", actor={"id": choose.JSON_DIFF_OWNER},
+                     created_at="2026-01-02T03:04:06Z", label={"name": choose.FEATURE_APPROVAL})
+        api.return_value = [label]
+        self.assertEqual(choose_feature(issue), "feature issue #4")
+        self.assertIsNone(choose_feature(issue | dict(updated_at="2026-01-02T03:04:07Z")))
+        api.return_value = [label, label | dict(id=15, event="unlabeled")]
+        self.assertIsNone(choose_feature(issue))
+        api.return_value = [label | dict(actor={"id": 12})]
+        self.assertIsNone(choose_feature(issue))
+
     def test_priority(self):
         bug = ITEM | dict(number=5, labels=[{"name": "bug"}])
         question = ITEM | dict(number=6, labels=[{"name": "question"}])

@@ -98,3 +98,25 @@ the PR. Major changes, workflow edits and incompatible cases remain manual.
 Check Actions warnings for deferred items. A 30-day artifact records a digest
 of the item revision and the decision, without conversation content.
 No approvals, merges, releases or issue closure are performed by this workflow.
+
+## Bugfix releases
+
+The Bugfix release workflow runs hourly on GitHub-hosted runners when
+`BUGFIX_RELEASE=true`. It uses the repository's existing `MAINTENANCE_OPENAI_KEY`
+for one structured assessment of an eligible public PR. It supports human-authored
+bugfixes from the repository and from forks. The diff may contain library
+TypeScript, tests and README changes. A manually dispatched run defaults to a
+read-only replay of #459. Enable its `apply` input to process the live queue.
+
+The workflow builds an independent JSON regression from public library calls.
+It requires the expected mismatch on the trusted base and success with the
+candidate source in an offline container. The apply job rechecks the head,
+base, required checks and review threads. It can approve ordinary PR CI for the
+verified head. Branch protection applies to both the bugfix and the version PR.
+
+One bugfix release is reconciled at a time. The release PR and the Publish run
+are tied to the fix commit. The npm version, Git commit and tag must agree before
+the workflow writes the GitHub release and replies or resolves linked issues.
+GitHub may close a linked issue as part of the merge. The workflow resumes from
+bot-authored merge and release records if a run is interrupted. Set
+`BUGFIX_RELEASE=false` to pause it. Failed runs are visible in Actions.

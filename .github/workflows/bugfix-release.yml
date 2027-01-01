@@ -1,0 +1,125 @@
+name: Bugfix release
+
+on:
+  schedule:
+    - cron: '28 * * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Process live PRs. Leave off to exercise the historical regression only.'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/maintenance/bugfix_release.py'
+      - '.github/maintenance/test_bugfix_release.py'
+      - '.github/workflows/bugfix-release.yml'
+
+permissions: {}
+
+concurrency:
+  group: bugfix-release-${{ github.event_name == 'pull_request' && github.ref || 'master' }}
+  cancel-in-progress: false
+
+jobs:
+  policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/maintenance
+
+  historical:
+    if: >-
+      github.repository == 'ltwlf/json-diff-ts' && github.ref == 'refs/heads/master' &&
+      github.event_name == 'workflow_dispatch' && !inputs.apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -IB .github/maintenance/bugfix_release.py historical
+
+  plan:
+    if: >-
+      github.repository == 'ltwlf/json-diff-ts' && github.ref == 'refs/heads/master' &&
+      vars.BUGFIX_RELEASE == 'true' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review one public bugfix
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINTENANCE_OPENAI_KEY: ${{ secrets.MAINTENANCE_OPENAI_KEY }}
+        run: python3 -IB .github/maintenance/bugfix_release.py plan
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.plan != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      verified: ${{ steps.regression.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce on the trusted base and test the fix offline
+        id: regression
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: python3 -IB .github/maintenance/bugfix_release.py verify
+
+  apply:
+    needs: [plan, verify]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      github.repository == 'ltwlf/json-diff-ts' && github.ref == 'refs/heads/master' &&
+      vars.BUGFIX_RELEASE == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck and reconcile the GitHub merge and npm release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED: ${{ needs.verify.outputs.verified }}
+        run: python3 -IB .github/maintenance/bugfix_release.py apply

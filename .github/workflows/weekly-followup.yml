@@ -44,7 +44,7 @@ jobs:
       digest: ${{ steps.plan.outputs.digest }}
       payload: ${{ steps.plan.outputs.payload }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s .github/weekly
@@ -81,7 +81,7 @@ jobs:
       statuses: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -I .github/weekly/followup.py publish
